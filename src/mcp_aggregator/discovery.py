@@ -57,7 +57,8 @@ def parse_announce(data: bytes, ip: str) -> DiscoveryResponse | None:
         return DiscoveryResponse(
             name=payload["name"],
             description=payload.get("description", ""),
-            tools=payload.get("tools", []),
+            # A Go responder marshals a nil []Tool slice as "tools": null.
+            tools=payload.get("tools") or [],
             ip=ip,
             port=payload.get("port", 9099),
             path=payload.get("path", "/mcp"),
