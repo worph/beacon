@@ -7,7 +7,7 @@ import os
 import uvicorn
 
 from mcp_aggregator.annotations import AnnotationStore
-from mcp_aggregator.discovery import ManifestCache, SchemaFetcher, run_discovery
+from mcp_aggregator.discovery import DEFAULT_PORT, ManifestCache, SchemaFetcher, run_discovery
 from mcp_aggregator.external import ExternalManager
 from mcp_aggregator.federation import load_beacon_id
 from mcp_aggregator.oauth import BeaconOAuthManager
@@ -50,7 +50,7 @@ async def main() -> None:
     log_level = os.environ.get("LOG_LEVEL", "info").upper()
     logging.basicConfig(level=getattr(logging, log_level, logging.INFO), format="%(asctime)s %(name)s %(levelname)s %(message)s")
 
-    discovery_port = int(os.environ.get("DISCOVERY_PORT", "9099"))
+    discovery_port = int(os.environ.get("DISCOVERY_PORT", str(DEFAULT_PORT)))
     discovery_interval = float(os.environ.get("DISCOVERY_INTERVAL", "60"))
     external_interval = float(os.environ.get("EXTERNAL_POLL_INTERVAL", "60"))
     web_port = int(os.environ.get("WEB_PORT", "3000"))

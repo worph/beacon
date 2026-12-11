@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from pathlib import Path
 
 from mcp_aggregator.annotations import AnnotationStore
-from mcp_aggregator.discovery import run_discovery
+from mcp_aggregator.discovery import DEFAULT_PORT, run_discovery
 from mcp_aggregator.external import ExternalConfig, ExternalManager, config_from_entry
 from mcp_aggregator.mcp_proxy import META_TOOLS, create_mcp_session_manager
 from mcp_aggregator.oauth import BeaconOAuthManager
@@ -114,7 +114,7 @@ def create_web_app(
     external_manager: ExternalManager,
     annotations: AnnotationStore,
     oauth_manager: BeaconOAuthManager | None = None,
-    discovery_port: int = 9099,
+    discovery_port: int = DEFAULT_PORT,
     public_url: str | None = None,
     auth_hash: str | None = None,
     oauth_admin_url: str | None = None,

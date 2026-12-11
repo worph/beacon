@@ -16,6 +16,7 @@ logger = logging.getLogger(__name__)
 SCHEMA_FETCH_TIMEOUT = 15.0
 
 MULTICAST_GROUP = "239.255.99.1"
+DEFAULT_PORT = 9099
 
 # Ack mode. A responder that sees "ack" in the discovery request answers with
 # 8 bytes per manifest it serves — ACK_MAGIC + the FNV-1a 32-bit hash of that
@@ -60,7 +61,7 @@ def parse_announce(data: bytes, ip: str) -> DiscoveryResponse | None:
             # A Go responder marshals a nil []Tool slice as "tools": null.
             tools=payload.get("tools") or [],
             ip=ip,
-            port=payload.get("port", 9099),
+            port=payload.get("port", DEFAULT_PORT),
             path=payload.get("path", "/mcp"),
             auth=payload.get("auth"),
         )
@@ -157,7 +158,7 @@ class ManifestCache:
 
 
 async def run_discovery(
-    port: int = 9099, timeout: float = 2.0, mcp_url: str | None = None, manifests: ManifestCache | None = None
+    port: int = DEFAULT_PORT, timeout: float = 2.0, mcp_url: str | None = None, manifests: ManifestCache | None = None
 ) -> list[DiscoveryResponse]:
     """Send UDP broadcast and collect responses from MCP servers."""
     request = {"type": "discovery", "ack": "1"}

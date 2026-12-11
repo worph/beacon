@@ -47,8 +47,8 @@ class _AnnounceProtocol(asyncio.DatagramProtocol):
                 self.transport.sendto(self.ack if msg.get("ack") else self.manifest, addr)
                 if self.on_discovery:
                     self.on_discovery({"mcp_url": msg.get("mcp_url")})
-        except (json.JSONDecodeError, KeyError, AttributeError, UnicodeDecodeError):
-            pass
+        except (json.JSONDecodeError, KeyError, AttributeError, UnicodeDecodeError) as e:
+            logger.debug("Ignoring malformed discovery message from %s: %s", addr, e)
 
     def error_received(self, exc: Exception) -> None:
         logger.debug("Announce protocol error: %s", exc)

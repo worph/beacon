@@ -5,6 +5,8 @@
 
 const dgram = require('dgram');
 
+const MULTICAST_GROUP = '239.255.99.1';
+
 // Ack mode: when a discovery request carries `ack`, reply with 8 bytes —
 // 'BCNA' + the FNV-1a 32-bit hash of the manifest, big-endian — and send the
 // manifest itself only when Beacon asks for it 1:1 with {"type":"manifest"}.
@@ -75,8 +77,8 @@ function createDiscoveryResponder({ name, description, tools, port = 9099, path,
   socket.bind(listenPort, '0.0.0.0', () => {
     // Join multicast group so we receive discovery packets on networks
     // where broadcast doesn't work (e.g. plain `docker network create`)
-    socket.addMembership('239.255.99.1');
-    console.log(`Discovery responder listening on UDP :${listenPort} (multicast 239.255.99.1) for ${name}`);
+    socket.addMembership(MULTICAST_GROUP);
+    console.log(`Discovery responder listening on UDP :${listenPort} (multicast ${MULTICAST_GROUP}) for ${name}`);
   });
 
   return socket;

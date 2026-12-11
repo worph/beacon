@@ -120,7 +120,8 @@ async def _fetch_via_meta_tools(
             return None
         try:
             doc = json.loads(_result_text(result))
-        except json.JSONDecodeError:
+        except json.JSONDecodeError as e:
+            logger.warning("Federation: server_doc(%s) on %s returned unparseable payload: %s", name, url, e)
             return None
         tools = []
         for tool in doc.get("tools", []):
