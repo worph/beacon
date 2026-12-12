@@ -1,6 +1,8 @@
 """Registry of discovered and externally-configured MCP servers."""
 
+import difflib
 import logging
+import re
 import time
 from dataclasses import dataclass, field
 
@@ -9,6 +11,39 @@ from mcp_aggregator.discovery import DiscoveryResponse
 logger = logging.getLogger(__name__)
 
 NAMESPACE_SEP = "__"
+
+# How many "did you mean" names an unknown-tool error offers, and how close a
+# name must be to be offered at all (0..1, see Registry.suggest_tools).
+MAX_SUGGESTIONS = 3
+SUGGESTION_CUTOFF = 0.55
+
+_WORD_SPLIT = re.compile(r"[^a-z0-9]+")
+
+
+def _words(name: str) -> set[str]:
+    """Words of a tool name: `deck_get_card_comments` -> {deck, get, card, comments}."""
+    # Split camelCase too, so `getMonitor` and `get_monitor` share their words.
+    spaced = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name).lower()
+    return {w for w in _WORD_SPLIT.split(spaced) if w}
+
+
+def _closeness(guess: str, candidate: str) -> float:
+    """How likely `candidate` is the tool the caller meant by `guess` (0..1).
+
+    Takes the better of two views: character similarity catches typos
+    (`deck_get_crad`), and word coverage catches a guessed name that leaves a
+    word out or reorders them (`deck_get_comments` for `deck_get_card_comments`),
+    which character similarity scores too low.
+    """
+    chars = difflib.SequenceMatcher(None, guess.lower(), candidate.lower()).ratio()
+    g, c = _words(guess), _words(candidate)
+    if not g or not c:
+        return chars
+    # Share of the guess's words found in the candidate, lightly penalised for
+    # words the candidate adds, so the tightest match ranks first.
+    covered = len(g & c) / len(g)
+    words = covered * (len(g & c) / len(g | c)) ** 0.25
+    return max(chars, words)
 
 
 @dataclass
@@ -259,3 +294,70 @@ class Registry:
         if server is None:
             return None
         return server, tool_name
+
+    def is_announced(self, server: RegisteredServer, tool_name: str) -> bool:
+        """Whether `server` lists `tool_name`.
+
+        An empty tool list means "not known yet" (a server still starting up),
+        not "has no tools", so it counts as announced: nothing to correct.
+        """
+        return not server.tools or any(t["name"] == tool_name for t in server.tools)
+
+    def suggest_tools(self, namespaced_name: str, limit: int = MAX_SUGGESTIONS) -> list[str]:
+        """The namespaced tools closest to a name that matched none, best first.
+
+        If the name's server exists, only that server's tools are considered; a
+        caller that got the server right rarely meant another one. Otherwise
+        (unknown server, or no `__` at all) every tool is a candidate, compared
+        on its whole namespaced name and on its bare name alike, so both
+        `nextcloud__deck_get_card` and a bare `deck_get_card` find
+        `nextcloud-mcp__deck_get_card`.
+        """
+        server_name, sep, tool_name = namespaced_name.partition(NAMESPACE_SEP)
+        server = self.servers.get(server_name) if sep else None
+        if server is not None:
+            pool = [server]
+            guesses = [tool_name]
+        else:
+            pool = list(self.servers.values())
+            guesses = [namespaced_name, tool_name] if sep else [namespaced_name]
+
+        scored: list[tuple[float, str]] = []
+        for srv in pool:
+            for tool in srv.tools:
+                full = f"{srv.name}{NAMESPACE_SEP}{tool['name']}"
+                if full == namespaced_name:
+                    continue
+                score = max(
+                    _closeness(g, t) for g in guesses for t in (tool["name"], full)
+                )
+                if score >= SUGGESTION_CUTOFF:
+                    scored.append((score, full))
+        scored.sort(key=lambda x: (-x[0], x[1]))
+        return [name for _, name in scored[:limit]]
+
+    def suggest_servers(self, server_name: str, limit: int = MAX_SUGGESTIONS) -> list[str]:
+        """The server names closest to one that matched none, best first."""
+        scored = [
+            (_closeness(server_name, name), name)
+            for name in self.servers
+            if name != server_name
+        ]
+        scored = [x for x in scored if x[0] >= SUGGESTION_CUTOFF]
+        scored.sort(key=lambda x: (-x[0], x[1]))
+        return [name for _, name in scored[:limit]]
+
+    def unknown_tool_hint(self, namespaced_name: str) -> str:
+        """The advice appended to an unknown-tool error: closest names, or where to look."""
+        suggestions = self.suggest_tools(namespaced_name)
+        if suggestions:
+            return "Did you mean: " + ", ".join(suggestions) + "?"
+        server_name, sep, _ = namespaced_name.partition(NAMESPACE_SEP)
+        if sep and server_name in self.servers:
+            return f'Call server_doc with server_name="{server_name}" for its tools.'
+        if not sep:
+            return (
+                f"Tool names are namespaced as <server>{NAMESPACE_SEP}<tool>; "
+                "call overview for the list."
+            )
+        return "Call overview for the list of tools."

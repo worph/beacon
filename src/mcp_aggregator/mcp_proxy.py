@@ -171,6 +171,38 @@ async def _dispatch(
     )
 
 
+def _unknown_tool(registry: Registry, tool_name: str) -> types.CallToolResult:
+    """The error for a tool name no server has, with the closest real names."""
+    text = f"Unknown tool: {tool_name}. {registry.unknown_tool_hint(tool_name)}"
+    return types.CallToolResult(content=[types.TextContent(type="text", text=text)], isError=True)
+
+
+async def _call_resolved(
+    registry: Registry,
+    srv: RegisteredServer,
+    tool_name: str,
+    arguments: dict[str, Any] | None,
+    display_name: str,
+    auth_for: AuthResolver | None,
+) -> types.CallToolResult:
+    """Dispatch a call, adding "did you mean" to its error if the name is not listed.
+
+    The call is forwarded even when the server does not list the tool: a server's
+    announced catalog can trail the real one (a restart, a slimmed announce), and
+    refusing would break a call that works. Only when the remote fails and the name
+    is not in its catalog is the closest-name hint appended, so the caller can
+    correct a guessed name instead of concluding the capability does not exist.
+    """
+    timeout, arguments = pop_timeout(arguments)
+    result = await _dispatch(
+        srv, tool_name, arguments, timeout, display_name=display_name, auth_for=auth_for
+    )
+    if result.isError and not registry.is_announced(srv, tool_name):
+        hint = f"{display_name} is not in {srv.name}'s tool list. {registry.unknown_tool_hint(display_name)}"
+        result.content = [*result.content, types.TextContent(type="text", text=hint)]
+    return result
+
+
 def _create_mcp_server(
     registry: Registry, auth_for: AuthResolver | None = None
 ) -> StreamableHTTPSessionManager:
@@ -231,10 +263,7 @@ def _create_mcp_server(
             tool_name = arguments.get("tool_name", "")
             doc = registry.get_tool_doc(tool_name)
             if doc is None:
-                return types.CallToolResult(
-                    content=[types.TextContent(type="text", text=f"Unknown tool: {tool_name}")],
-                    isError=True,
-                )
+                return _unknown_tool(registry, tool_name)
             return types.CallToolResult(
                 content=[types.TextContent(type="text", text=json.dumps(doc, indent=2))],
             )
@@ -243,8 +272,14 @@ def _create_mcp_server(
             server_name = arguments.get("server_name", "")
             doc = registry.get_server_doc(server_name)
             if doc is None:
+                close = registry.suggest_servers(server_name)
+                hint = (
+                    "Did you mean: " + ", ".join(close) + "?"
+                    if close
+                    else "Call overview for the list of servers."
+                )
                 return types.CallToolResult(
-                    content=[types.TextContent(type="text", text=f"Unknown server: {server_name}")],
+                    content=[types.TextContent(type="text", text=f"Unknown server: {server_name}. {hint}")],
                     isError=True,
                 )
             return types.CallToolResult(
@@ -256,28 +291,18 @@ def _create_mcp_server(
             tool_args = arguments.get("arguments", {})
             resolved = registry.resolve_tool(tool_name)
             if resolved is None:
-                return types.CallToolResult(
-                    content=[types.TextContent(type="text", text=f"Unknown tool: {tool_name}")],
-                    isError=True,
-                )
+                return _unknown_tool(registry, tool_name)
             srv, original_name = resolved
-            timeout, tool_args = pop_timeout(tool_args)
-            return await _dispatch(
-                srv, original_name, tool_args, timeout, display_name=tool_name, auth_for=auth_for
+            return await _call_resolved(
+                registry, srv, original_name, tool_args, tool_name, auth_for
             )
 
         # Hybrid: direct tool call
         resolved = registry.resolve_tool(name)
         if resolved is None:
-            return types.CallToolResult(
-                content=[types.TextContent(type="text", text=f"Unknown tool: {name}")],
-                isError=True,
-            )
+            return _unknown_tool(registry, name)
         srv, tool_name = resolved
-        timeout, arguments = pop_timeout(arguments)
-        return await _dispatch(
-            srv, tool_name, arguments, timeout, display_name=name, auth_for=auth_for
-        )
+        return await _call_resolved(registry, srv, tool_name, arguments, name, auth_for)
 
     session_manager = StreamableHTTPSessionManager(app=server, stateless=True)
     return session_manager
