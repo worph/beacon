@@ -129,6 +129,26 @@ def create_web_app(
 
     app = FastAPI(title="Beacon", version="0.1.0", lifespan=lifespan)
 
+    # CSRF guard: the /api/* routes are unauthenticated, so a cross-site page must
+    # not be able to forge state-changing requests through the user's browser.
+    # Browsers always send Origin on cross-origin non-GET requests; reject any
+    # whose Origin does not match the host the request was addressed to.
+    @app.middleware("http")
+    async def reject_cross_origin_writes(request: Request, call_next):
+        if request.url.path.startswith("/api/") and request.method not in ("GET", "HEAD", "OPTIONS"):
+            origin = request.headers.get("origin")
+            if origin is not None:
+                origin_host = urlparse(origin).netloc.lower()
+                allowed = {
+                    part.strip().lower()
+                    for value in (request.headers.get("host"), request.headers.get("x-forwarded-host"))
+                    if value
+                    for part in value.split(",")
+                }
+                if not origin_host or origin_host not in allowed:
+                    return JSONResponse({"error": "Cross-origin request rejected"}, status_code=403)
+        return await call_next(request)
+
     @app.get("/api/servers")
     async def list_servers():
         return [

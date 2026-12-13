@@ -160,7 +160,7 @@ function renderServers(servers) {
             ? `<span class="badge badge-oauth-need" title="Needs an OAuth login before Beacon can reach it">needs auth</span>` +
               (showConnect
                   ? `<button class="external-auth primary server-connect"
-                         onclick="event.preventDefault(); event.stopPropagation(); connectExternal('${escAttr(connectionName)}')"
+                         data-name="${escAttr(connectionName)}" onclick="event.preventDefault(); event.stopPropagation(); connectExternal(this.dataset.name)"
                      >Connect</button>`
                   : "")
             : "";
@@ -303,9 +303,9 @@ function renderExternal(configs) {
             ? `<span class="badge badge-federated" title="${escAttr(c.federated.join(", "))}">federated: ${fedCount} server${fedCount === 1 ? "" : "s"}</span>`
             : "";
         const connectBtn = status === "connected"
-            ? `<button class="external-auth" onclick="disconnectExternal('${escAttr(c.name)}')" title="Forget the stored tokens">Disconnect</button>`
+            ? `<button class="external-auth" data-name="${escAttr(c.name)}" onclick="disconnectExternal(this.dataset.name)" title="Forget the stored tokens">Disconnect</button>`
             : (status === "needs_auth" || status === "authorizing" || c.oauth)
-                ? `<button class="external-auth primary" onclick="connectExternal('${escAttr(c.name)}')">Connect</button>`
+                ? `<button class="external-auth primary" data-name="${escAttr(c.name)}" onclick="connectExternal(this.dataset.name)">Connect</button>`
                 : "";
         return `
         <div class="external-row">
@@ -315,7 +315,7 @@ function renderExternal(configs) {
                 ${externalAuthBadge(c)}
                 ${fedBadge}
                 ${c.header_keys.length
-                    ? `<span class="external-headers" title="${esc(c.header_keys.join(", "))}">${c.header_keys.length} header${c.header_keys.length === 1 ? "" : "s"}</span>`
+                    ? `<span class="external-headers" title="${escAttr(c.header_keys.join(", "))}">${c.header_keys.length} header${c.header_keys.length === 1 ? "" : "s"}</span>`
                     : ""}
                 ${c.has_client_credentials
                     ? '<span class="external-headers" title="A pre-registered OAuth client ID is configured for this server">client id</span>'
@@ -324,7 +324,7 @@ function renderExternal(configs) {
             </div>
             <div class="external-row-actions">
                 ${connectBtn}
-                <button class="external-delete" onclick="deleteExternal('${escAttr(c.name)}')" title="Remove">Remove</button>
+                <button class="external-delete" data-name="${escAttr(c.name)}" onclick="deleteExternal(this.dataset.name)" title="Remove">Remove</button>
             </div>
         </div>`;
     }).join("");
@@ -720,9 +720,9 @@ function esc(str) {
     return d.innerHTML;
 }
 
-// Like esc() but also safe inside double-quoted HTML attributes.
+// Like esc() but also safe inside quoted HTML attributes (double or single).
 function escAttr(str) {
-    return esc(str).replace(/"/g, "&quot;");
+    return esc(str).replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
 
 // Toggle the exact server_doc render the LLM receives for a server.
