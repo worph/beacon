@@ -167,19 +167,6 @@ class Registry:
             if owner == config_name and n in self._external
         ]
 
-    def list_external(self) -> list[RegisteredServer]:
-        return list(self._external.values())
-
-    def get_all_namespaced_tools(self) -> list[dict]:
-        """Return all tools with namespace-prefixed names."""
-        tools = []
-        for server in self.servers.values():
-            for tool in server.tools:
-                namespaced = tool.copy()
-                namespaced["name"] = f"{server.name}{NAMESPACE_SEP}{tool['name']}"
-                tools.append(namespaced)
-        return tools
-
     def get_instructions(self) -> str:
         """Build server instructions with a one-liner per server."""
         lines = ["Beacon MCP aggregator. Call server_doc with a server name to get full tool schemas for that server.", ""]

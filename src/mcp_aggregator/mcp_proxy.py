@@ -1,6 +1,5 @@
 """MCP proxy server that exposes meta-tools for indirect tool access."""
 
-import contextlib
 import json
 import logging
 from typing import Any, Callable
@@ -9,8 +8,6 @@ import httpx
 import mcp.types as types
 from mcp.server.lowlevel import Server
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
-from starlette.applications import Starlette
-from starlette.routing import Mount
 
 from mcp_aggregator.mcp_client import _USE_DEFAULT, build_auth_headers, call_remote_tool
 from mcp_aggregator.registry import NAMESPACE_SEP, RegisteredServer, Registry
@@ -313,20 +310,3 @@ def create_mcp_session_manager(
 ) -> StreamableHTTPSessionManager:
     """Create just the session manager (for mounting into another app)."""
     return _create_mcp_server(registry, auth_for)
-
-
-def create_mcp_app(registry: Registry, auth_for: AuthResolver | None = None) -> Starlette:
-    """Create a standalone Starlette ASGI app serving the MCP endpoint."""
-    session_manager = _create_mcp_server(registry, auth_for)
-
-    @contextlib.asynccontextmanager
-    async def lifespan(app: Starlette):
-        async with session_manager.run():
-            yield
-
-    return Starlette(
-        routes=[
-            Mount("/mcp", app=session_manager.handle_request),
-        ],
-        lifespan=lifespan,
-    )
