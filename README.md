@@ -231,8 +231,8 @@ Available at `http://localhost:9300`:
 # Create the shared network (once)
 docker network create mcp-net
 
-# Start Beacon
-cd mcp-aggregator
+# Start Beacon (from your clone of this repository)
+cd beacon
 docker compose up -d
 
 # Start any MCP server from its own stack (e.g. lystik)
@@ -309,7 +309,8 @@ Note that `/api/oauth/callback` must stay reachable *without* the proxy's own au
 ## Development
 
 ```bash
-# Start dev stack (Beacon + mock servers)
+# Start dev stack (Beacon only; uncomment the mock-notes/mock-tasks
+# services in docker-compose.yml to also start the mock servers)
 docker compose up -d --build
 
 # Rebuild after code changes

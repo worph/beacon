@@ -194,6 +194,8 @@ The reply to a manifest request, and to a legacy discovery request:
 | `description` | string | no | Human-readable description shown in the web UI |
 | `port` | integer | no | HTTP port serving MCP (default: `9099`) |
 | `tools` | array | no | Tool definitions following MCP's Tool schema |
+| `path` | string | no | HTTP path serving MCP (default: `/mcp`) |
+| `auth` | object | no | Auth Beacon sends when calling your server, e.g. `{"type": "bearer", "token": "..."}` |
 
 ### Tool Schema
 
@@ -203,13 +205,15 @@ Each tool in the `tools` array follows the MCP Tool format:
 |-------|------|----------|-------------|
 | `name` | string | yes | Tool name (no namespace prefix — aggregator adds it) |
 | `description` | string | yes | What the tool does |
-| `inputSchema` | object | yes | JSON Schema for the tool's input parameters |
+| `inputSchema` | object | no | JSON Schema for the tool's input parameters |
+
+If any tool omits `inputSchema`, or `tools` is empty, Beacon fetches the full definitions by running `tools/list` against your MCP endpoint over HTTP. Large servers can therefore announce only `{name, description}` per tool and still fit in one 64 KB UDP datagram.
 
 ## MCP Server Requirements
 
 Your MCP server must:
 
-1. **Serve on `/mcp`** — the aggregator connects to `http://{ip}:{port}/mcp`
+1. **Serve on `/mcp`** — the aggregator connects to `http://{ip}:{port}/mcp` (or the `path` you announce)
 2. **Use streamable HTTP transport** — SSE and stdio are not supported
 3. **Disable DNS rebinding protection** — the aggregator connects by container IP, not `localhost`
 4. **Use stateless HTTP mode** — the aggregator creates a fresh connection per tool call
