@@ -1,8 +1,18 @@
 import asyncio
 import json
+import struct
 import unittest
+from unittest import mock
 
-from mcp_aggregator.discovery import SchemaFetcher, parse_announce
+from mcp_aggregator import discovery
+from mcp_aggregator.discovery import (
+    ACK_MAGIC,
+    DiscoveryProtocol,
+    DiscoveryResponse,
+    ManifestCache,
+    SchemaFetcher,
+    parse_announce,
+)
 
 
 class ParseAnnounceNullToolsTest(unittest.TestCase):
@@ -22,6 +32,73 @@ class ParseAnnounceNullToolsTest(unittest.TestCase):
         # caught and logged, while iterating a None tool list would raise.
         asyncio.run(SchemaFetcher().enrich([resp]))
         self.assertEqual(resp.tools, [])
+
+
+class DiscoveryProtocolTest(unittest.TestCase):
+    """The wire protocol every SDK responder depends on: 8-byte acks and legacy announces."""
+
+    def test_ack_is_recorded_and_not_parsed_as_announce(self) -> None:
+        p = DiscoveryProtocol()
+        p.datagram_received(ACK_MAGIC + struct.pack(">I", 0xDEADBEEF), ("10.0.0.5", 9099))
+        self.assertEqual(p.acks, {("10.0.0.5", 9099, 0xDEADBEEF)})
+        self.assertEqual(p.announces, [])
+
+    def test_acks_from_one_responder_are_kept_per_hash(self) -> None:
+        p = DiscoveryProtocol()
+        p.datagram_received(ACK_MAGIC + struct.pack(">I", 1), ("10.0.0.5", 9099))
+        p.datagram_received(ACK_MAGIC + struct.pack(">I", 2), ("10.0.0.5", 9099))
+        self.assertEqual(p.acks, {("10.0.0.5", 9099, 1), ("10.0.0.5", 9099, 2)})
+
+    def test_legacy_announce_parsed_and_deduplicated_by_name(self) -> None:
+        p = DiscoveryProtocol()
+        msg = json.dumps({"type": "announce", "name": "notes", "port": 80, "tools": [{"name": "add"}]}).encode()
+        p.datagram_received(msg, ("10.0.0.6", 9099))
+        p.datagram_received(msg, ("10.0.0.6", 9099))
+        p.datagram_received(b"not json", ("10.0.0.7", 9099))
+        self.assertEqual([(r.name, r.ip, r.port) for r in p.announces], [("notes", "10.0.0.6", 80)])
+        self.assertEqual(p.acks, set())
+
+
+class ManifestCacheTest(unittest.TestCase):
+    """fetch_manifest is the network collaborator; the cache policy is the unit."""
+
+    def _resp(self, name: str) -> DiscoveryResponse:
+        return DiscoveryResponse(name, "", [], "10.0.0.5", 80)
+
+    def test_cached_key_is_not_fetched_again_and_unacked_key_is_evicted(self) -> None:
+        a = ("10.0.0.5", 9099, 1)
+        b = ("10.0.0.6", 9099, 2)
+        manifests = {a: self._resp("a"), b: self._resp("b")}
+        fetch = mock.AsyncMock(side_effect=lambda ip, port, rev: manifests[(ip, port, rev)])
+        cache = ManifestCache()
+        with mock.patch.object(discovery, "fetch_manifest", fetch):
+            first = asyncio.run(cache.resolve({a, b}))
+            self.assertEqual(sorted(r.name for r in first), ["a", "b"])
+            self.assertEqual(fetch.await_count, 2)
+
+            # Stable sweep: both served from cache, nothing fetched.
+            second = asyncio.run(cache.resolve({a, b}))
+            self.assertEqual(sorted(r.name for r in second), ["a", "b"])
+            self.assertEqual(fetch.await_count, 2)
+
+            # b not acked this sweep: it is forgotten...
+            third = asyncio.run(cache.resolve({a}))
+            self.assertEqual([r.name for r in third], ["a"])
+            self.assertEqual(fetch.await_count, 2)
+
+            # ...so when it comes back it is fetched afresh.
+            asyncio.run(cache.resolve({a, b}))
+            self.assertEqual(fetch.await_count, 3)
+            fetch.assert_awaited_with(*b)
+
+    def test_failed_fetch_is_dropped_and_retried_next_sweep(self) -> None:
+        key = ("10.0.0.5", 9099, 7)
+        fetch = mock.AsyncMock(side_effect=[None, self._resp("late")])
+        cache = ManifestCache()
+        with mock.patch.object(discovery, "fetch_manifest", fetch):
+            self.assertEqual(asyncio.run(cache.resolve({key})), [])
+            self.assertEqual([r.name for r in asyncio.run(cache.resolve({key}))], ["late"])
+        self.assertEqual(fetch.await_count, 2)
 
 
 if __name__ == "__main__":
