@@ -83,6 +83,16 @@ class SuggestToolsTest(unittest.TestCase):
         )
         self.assertEqual(reg.suggest_tools("srv__list_c"), ["srv__list_a", "srv__list_b"])
 
+    def test_tightest_match_ranks_before_one_with_extra_words(self) -> None:
+        # Both tools contain every word of the reordered guess; the one that adds
+        # no extra word must come first, although the name tie-break alone would
+        # put board_card_get first.
+        reg = Registry()
+        reg.update_from_discovery(
+            [DiscoveryResponse("kb", "", [{"name": "board_card_get"}, {"name": "card_get"}], "10.0.0.9", 80)]
+        )
+        self.assertEqual(reg.suggest_tools("kb__get_card"), ["kb__card_get", "kb__board_card_get"])
+
 
 class SuggestServersTest(unittest.TestCase):
     def test_close_server_names_are_suggested(self) -> None:
