@@ -134,12 +134,6 @@ function renderServers(servers) {
     // Connect button once — six buttons doing the same thing is just noise.
     const connectOffered = new Set();
     container.innerHTML = servers.map((s, i) => {
-        const endpoint = s.url || `http://${s.ip}:${s.port}${s.path || "/mcp"}`;
-        const originTag = s.federated_via
-            ? `<span class="badge badge-federated" title="Reached through the Beacon '${escAttr(s.federated_via)}' (known there as '${escAttr(s.remote_name || "")}')">federated</span>`
-            : s.origin === "external"
-                ? '<span class="badge badge-external" title="Added manually via /api/external">external</span>'
-                : '<span class="badge badge-discovered" title="Discovered via UDP">discovered</span>';
         const override = s.description_override || "";
         const note = s.note || "";
         const isCustom = !!override || !!note;
@@ -147,42 +141,22 @@ function renderServers(servers) {
         const customTag = isCustom
             ? '<span class="badge badge-custom" title="Customized in the UI">custom</span>'
             : "";
-        // A server needing a login is the most actionable state in the UI, so it
-        // gets a badge and a Connect button on the card itself rather than only
-        // in the connection list further down.
-        // A server needing a login is the most actionable state in the UI, so the
-        // button goes in the card *header* — inside <summary>, hence the
-        // stopPropagation, or clicking it would just toggle the card open.
         const connectionName = s.federated_via || s.name;
         const showConnect = s.auth_required && !connectOffered.has(connectionName);
         if (showConnect) connectOffered.add(connectionName);
-        const authTag = s.auth_required
-            ? `<span class="badge badge-oauth-need" title="Needs an OAuth login before Beacon can reach it">needs auth</span>` +
-              (showConnect
-                  ? `<button class="external-auth primary server-connect"
-                         data-name="${escAttr(connectionName)}" onclick="event.preventDefault(); event.stopPropagation(); connectExternal(this.dataset.name)"
-                     >Connect</button>`
-                  : "")
-            : "";
-        const errorBanner = s.error && !s.auth_required
-            ? `<p class="server-error">⚠ ${esc(s.error)}</p>`
-            : "";
-        const viaTag = s.federated_via
-            ? `<span class="server-via" title="Imported from the connection '${escAttr(s.federated_via)}'">via ${esc(s.federated_via)}</span>`
-            : "";
         return `
         <details class="server-card">
             <summary class="server-header">
                 <span class="server-name">${esc(s.name)}</span>
-                ${originTag}
-                ${viaTag}
-                ${authTag}
+                ${serverOriginBadge(s)}
+                ${serverViaTag(s)}
+                ${serverAuthBadge(s, connectionName, showConnect)}
                 ${customTag}
                 ${effectiveDesc ? `<span class="server-desc">${esc(effectiveDesc)}</span>` : ""}
                 <span class="server-tool-count">${s.tools.length} tool${s.tools.length !== 1 ? "s" : ""}</span>
             </summary>
             <div class="server-body">
-                ${errorBanner}
+                ${serverErrorBanner(s)}
                 <div class="server-doc-preview">
                     <button class="info-btn" onclick="toggleServerDoc(${i})"
                         title="Show the exact server_doc the LLM receives for this server">ⓘ Show server_doc</button>
@@ -211,18 +185,7 @@ function renderServers(servers) {
                 <div class="tools-list">
                     ${s.tools.map(t => renderTool(t, s.name)).join("")}
                 </div>
-                <details class="server-details">
-                    <summary>Technical Details</summary>
-                    <div class="details-content">
-                        <table class="details-table">
-                            <tr><td class="details-label">Origin</td><td>${esc(s.origin || "discovery")}</td></tr>
-                            <tr><td class="details-label">Endpoint</td><td><code>${esc(endpoint)}</code></td></tr>
-                            <tr><td class="details-label">Namespaced as</td><td><code>${esc(s.name)}__*</code></td></tr>
-                            <tr><td class="details-label">Authenticated</td><td>${s.authenticated ? "yes" : "no"}</td></tr>
-                            <tr><td class="details-label">Last seen</td><td>${formatTimestamp(s.last_seen)}</td></tr>
-                        </table>
-                    </div>
-                </details>
+                ${renderServerDetails(s)}
             </div>
         </details>
     `;
@@ -270,6 +233,55 @@ function renderTool(tool, serverName) {
             </div>
         </details>
     `;
+}
+
+function serverOriginBadge(s) {
+    if (s.federated_via) {
+        return `<span class="badge badge-federated" title="Reached through the Beacon '${escAttr(s.federated_via)}' (known there as '${escAttr(s.remote_name || "")}')">federated</span>`;
+    }
+    if (s.origin === "external") {
+        return '<span class="badge badge-external" title="Added manually via /api/external">external</span>';
+    }
+    return '<span class="badge badge-discovered" title="Discovered via UDP">discovered</span>';
+}
+
+function serverViaTag(s) {
+    if (!s.federated_via) return "";
+    return `<span class="server-via" title="Imported from the connection '${escAttr(s.federated_via)}'">via ${esc(s.federated_via)}</span>`;
+}
+
+// A server needing a login is the most actionable state in the UI, so it gets a
+// badge and a Connect button in the card *header* rather than only in the
+// connection list further down. The button sits inside <summary>, hence the
+// stopPropagation, or clicking it would just toggle the card open.
+function serverAuthBadge(s, connectionName, showConnect) {
+    if (!s.auth_required) return "";
+    const badge = `<span class="badge badge-oauth-need" title="Needs an OAuth login before Beacon can reach it">needs auth</span>`;
+    if (!showConnect) return badge;
+    return badge + `<button class="external-auth primary server-connect"
+                         data-name="${escAttr(connectionName)}" onclick="event.preventDefault(); event.stopPropagation(); connectExternal(this.dataset.name)"
+                     >Connect</button>`;
+}
+
+function serverErrorBanner(s) {
+    if (!s.error || s.auth_required) return "";
+    return `<p class="server-error">⚠ ${esc(s.error)}</p>`;
+}
+
+function renderServerDetails(s) {
+    const endpoint = s.url || `http://${s.ip}:${s.port}${s.path || "/mcp"}`;
+    return `<details class="server-details">
+                    <summary>Technical Details</summary>
+                    <div class="details-content">
+                        <table class="details-table">
+                            <tr><td class="details-label">Origin</td><td>${esc(s.origin || "discovery")}</td></tr>
+                            <tr><td class="details-label">Endpoint</td><td><code>${esc(endpoint)}</code></td></tr>
+                            <tr><td class="details-label">Namespaced as</td><td><code>${esc(s.name)}__*</code></td></tr>
+                            <tr><td class="details-label">Authenticated</td><td>${s.authenticated ? "yes" : "no"}</td></tr>
+                            <tr><td class="details-label">Last seen</td><td>${formatTimestamp(s.last_seen)}</td></tr>
+                        </table>
+                    </div>
+                </details>`;
 }
 
 function externalAuthBadge(c) {
