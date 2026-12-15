@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from pathlib import Path
 
 from mcp_aggregator.annotations import AnnotationStore
-from mcp_aggregator.discovery import DEFAULT_PORT, run_discovery
+from mcp_aggregator.discovery import DEFAULT_PORT, ManifestCache, SchemaFetcher, run_discovery
 from mcp_aggregator.external import ExternalConfig, ExternalManager, config_from_entry
 from mcp_aggregator.mcp_proxy import META_TOOLS, create_mcp_session_manager
 from mcp_aggregator.oauth import BeaconOAuthManager
@@ -118,8 +118,15 @@ def create_web_app(
     public_url: str | None = None,
     auth_hash: str | None = None,
     oauth_admin_url: str | None = None,
+    schemas: SchemaFetcher | None = None,
+    manifests: ManifestCache | None = None,
+    mcp_url: str | None = None,
 ) -> FastAPI:
     oauth = oauth_manager or external_manager.oauth
+    # Shared with discovery_loop so a manual sweep reuses the same caches and
+    # produces the same enriched tool lists.
+    schemas = schemas or SchemaFetcher()
+    manifests = manifests or ManifestCache()
     session_manager = create_mcp_session_manager(registry, external_manager.auth_for_server)
 
     @contextlib.asynccontextmanager
@@ -187,7 +194,8 @@ def create_web_app(
     @app.post("/api/discover")
     async def trigger_discovery():
         try:
-            responses = await run_discovery(port=discovery_port)
+            responses = await run_discovery(port=discovery_port, mcp_url=mcp_url, manifests=manifests)
+            await schemas.enrich(responses)
         except Exception as e:
             return JSONResponse(
                 {"error": f"{type(e).__name__}: {e}"},

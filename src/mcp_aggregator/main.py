@@ -99,6 +99,9 @@ async def main() -> None:
         public_url=public_url,
         auth_hash=auth_hash,
         oauth_admin_url=oauth_admin_url,
+        schemas=schemas,
+        manifests=manifests,
+        mcp_url=mcp_url,
     )
     web_config = uvicorn.Config(web_app, host="0.0.0.0", port=web_port, log_level=log_level.lower())
     web_server = uvicorn.Server(web_config)
