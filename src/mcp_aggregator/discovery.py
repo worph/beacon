@@ -211,6 +211,12 @@ class SchemaFetcher:
     def _needs_fetch(resp: DiscoveryResponse) -> bool:
         return not resp.tools or any("inputSchema" not in t for t in resp.tools)
 
+    @staticmethod
+    def _merge(announced: list[dict], fetched: list[dict]) -> list[dict]:
+        """Fetched definitions, plus any key only the announce carries (e.g. `direct`)."""
+        by_name = {t.get("name"): t for t in announced}
+        return [{**{k: v for k, v in by_name.get(t["name"], {}).items() if k not in t}, **t} for t in fetched]
+
     async def enrich(self, responses: list[DiscoveryResponse]) -> None:
         await asyncio.gather(*(self._enrich_one(r) for r in responses if self._needs_fetch(r)))
 
@@ -221,7 +227,7 @@ class SchemaFetcher:
         # catalog isn't ready yet, and the next cycle should look again.
         key = (url, names)
         if names and key in self._cache:
-            resp.tools = self._cache[key]
+            resp.tools = self._merge(resp.tools, self._cache[key])
             return
         try:
             info = await asyncio.wait_for(
@@ -232,7 +238,7 @@ class SchemaFetcher:
             return
         if not info.tools:
             return
-        resp.tools = info.tools
+        resp.tools = self._merge(resp.tools, info.tools)
         if names:
             self._cache[key] = info.tools
         logger.info("Fetched %d tool definition(s) for %s over HTTP", len(info.tools), resp.name)

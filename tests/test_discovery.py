@@ -2,6 +2,7 @@ import asyncio
 import json
 import struct
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
 from mcp_aggregator import discovery
@@ -32,6 +33,41 @@ class ParseAnnounceNullToolsTest(unittest.TestCase):
         # caught and logged, while iterating a None tool list would raise.
         asyncio.run(SchemaFetcher().enrich([resp]))
         self.assertEqual(resp.tools, [])
+
+
+class SchemaFetcherMergeTest(unittest.TestCase):
+    """Fetched definitions complete the announce; they must not drop announced flags."""
+
+    def _announced(self) -> DiscoveryResponse:
+        return DiscoveryResponse(
+            "s",
+            "",
+            [
+                {"name": "list_notes", "inputSchema": {"type": "object"}, "direct": True},
+                {"name": "big", "description": "announced"},
+            ],
+            "10.0.0.5",
+            80,
+        )
+
+    def test_direct_flag_survives_enrich_and_cache_hit(self) -> None:
+        fetched = [
+            {"name": "list_notes", "description": "fetched", "inputSchema": {"type": "object", "properties": {}}},
+            {"name": "big", "description": "fetched", "inputSchema": {"type": "object", "properties": {}}},
+        ]
+        fetch = mock.AsyncMock(return_value=SimpleNamespace(tools=fetched))
+        fetcher = SchemaFetcher()
+        with mock.patch.object(discovery, "fetch_remote_tools", fetch):
+            for _ in range(2):  # first cycle fetches, second is served from cache
+                resp = self._announced()
+                asyncio.run(fetcher.enrich([resp]))
+                by_name = {t["name"]: t for t in resp.tools}
+                self.assertTrue(by_name["list_notes"].get("direct"))
+                self.assertNotIn("direct", by_name["big"])
+                # The fetched definition wins over the announced one.
+                self.assertEqual(by_name["big"]["description"], "fetched")
+                self.assertEqual(by_name["list_notes"]["inputSchema"], {"type": "object", "properties": {}})
+        self.assertEqual(fetch.await_count, 1)
 
 
 class DiscoveryProtocolTest(unittest.TestCase):
