@@ -192,23 +192,13 @@ function renderServers(servers) {
     }).join("");
 }
 
-function renderTool(tool, serverName) {
-    const schema = tool.inputSchema || {};
+// The parameter table shared by renderTool and renderMetaTool; "" when the tool takes none.
+function renderToolParams(schema) {
     const props = schema.properties || {};
     const required = schema.required || [];
     const paramNames = Object.keys(props);
-    const hasDetails = tool.description || paramNames.length > 0;
-
-    if (!hasDetails) {
-        return `<span class="tool-tag">${esc(tool.name)}</span>`;
-    }
-
+    if (paramNames.length === 0) return "";
     return `
-        <details class="tool-detail">
-            <summary class="tool-tag tool-tag-expandable">${esc(tool.name)}</summary>
-            <div class="tool-info">
-                ${tool.description ? `<p class="tool-desc">${esc(tool.description)}</p>` : ""}
-                ${paramNames.length > 0 ? `
                     <div class="tool-params">
                         <span class="params-label">Parameters</span>
                         <table class="params-table">
@@ -226,7 +216,23 @@ function renderTool(tool, serverName) {
                             </tbody>
                         </table>
                     </div>
-                ` : ""}
+                `;
+}
+
+function renderTool(tool, serverName) {
+    const schema = tool.inputSchema || {};
+    const hasDetails = tool.description || Object.keys(schema.properties || {}).length > 0;
+
+    if (!hasDetails) {
+        return `<span class="tool-tag">${esc(tool.name)}</span>`;
+    }
+
+    return `
+        <details class="tool-detail">
+            <summary class="tool-tag tool-tag-expandable">${esc(tool.name)}</summary>
+            <div class="tool-info">
+                ${tool.description ? `<p class="tool-desc">${esc(tool.description)}</p>` : ""}
+                ${renderToolParams(schema)}
                 <div class="tool-namespace">
                     <code>${esc(serverName)}__${esc(tool.name)}</code>
                 </div>
@@ -784,34 +790,13 @@ async function fetchBeaconInfo() {
 
 // Like renderTool but for Beacon's own meta-tools (no server namespace).
 function renderMetaTool(tool) {
-    const schema = tool.inputSchema || {};
-    const props = schema.properties || {};
-    const required = schema.required || [];
-    const paramNames = Object.keys(props);
+    const params = renderToolParams(tool.inputSchema || {});
     return `
         <details class="tool-detail">
             <summary class="tool-tag tool-tag-expandable">${esc(tool.name)}</summary>
             <div class="tool-info">
                 ${tool.description ? `<p class="tool-desc">${esc(tool.description)}</p>` : ""}
-                ${paramNames.length > 0 ? `
-                    <div class="tool-params">
-                        <span class="params-label">Parameters</span>
-                        <table class="params-table">
-                            <thead><tr><th>Name</th><th>Type</th><th>Description</th></tr></thead>
-                            <tbody>
-                                ${paramNames.map(name => {
-                                    const p = props[name];
-                                    const isReq = required.includes(name);
-                                    return `<tr>
-                                        <td><code>${esc(name)}</code>${isReq ? '<span class="param-required">*</span>' : ""}</td>
-                                        <td class="param-type">${esc(p.type || "any")}</td>
-                                        <td class="param-desc">${p.description ? esc(p.description) : '<span class="no-desc">—</span>'}</td>
-                                    </tr>`;
-                                }).join("")}
-                            </tbody>
-                        </table>
-                    </div>
-                ` : '<p class="hint">No parameters.</p>'}
+                ${params || '<p class="hint">No parameters.</p>'}
             </div>
         </details>
     `;
