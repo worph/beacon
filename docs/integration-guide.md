@@ -92,7 +92,7 @@ if __name__ == "__main__":
 FROM python:3.13-slim
 
 WORKDIR /app
-RUN pip install --no-cache-dir mcp>=1.26.0 uvicorn[standard]
+RUN pip install --no-cache-dir 'mcp>=1.26.0,<2' 'uvicorn[standard]'
 
 # Install the discovery SDK
 COPY sdk/python/ /app/sdk/python/

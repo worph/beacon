@@ -293,7 +293,7 @@ Note that `/api/oauth/callback` must stay reachable *without* the proxy's own au
 | `DISCOVERY_PORT` | `9099` | UDP port for discovery |
 | `DISCOVERY_INTERVAL` | `60` | Seconds between discovery cycles |
 | `WEB_PORT` | `3000` | HTTP port for Web UI + MCP endpoint |
-| `MCP_URL` | `http://beacon:9300/mcp` | URL advertised to servers |
+| `MCP_URL` | `http://beacon:{WEB_PORT}/mcp` | URL advertised to servers |
 | `MCP_CLIENT_TIMEOUT` | `300` | HTTP read timeout (seconds) for proxied tool calls |
 | `EXTERNAL_CONFIG_PATH` | `/app/data/external.json` | Where external server configs are persisted |
 | `EXTERNAL_POLL_INTERVAL` | `60` | Seconds between external tool-list refreshes |
