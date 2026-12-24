@@ -233,6 +233,10 @@ docker network create mcp-net
 
 # Start Beacon (from your clone of this repository)
 cd beacon
+
+# Create the data directory, owned by the container's user (once)
+mkdir -p data && sudo chown -R 1000:1000 data
+
 docker compose up -d
 
 # Start any MCP server from its own stack (e.g. lystik)
@@ -242,6 +246,22 @@ docker compose up -d
 # Open the web UI to see discovered servers
 open http://localhost:9300
 ```
+
+## Data Directory
+
+The container runs as an unprivileged user (UID/GID `1000`) and keeps its state in `/app/data`, which `docker-compose.yml` bind-mounts from `./data`. That directory must be writable by UID `1000`. If it does not exist, Docker creates it owned by root, so create it first as shown above.
+
+### Upgrading from an image that ran as root
+
+Earlier images ran as root, so an existing `./data` contains root-owned files. Change their owner once when upgrading:
+
+```bash
+docker compose down
+sudo chown -R 1000:1000 data
+docker compose up -d --build
+```
+
+If you mount another directory or a named volume at `/app/data`, change the owner of its contents the same way. Without this step Beacon still starts, but it cannot read its stored OAuth tokens or save external servers, annotations or new tokens.
 
 ## Connecting Claude Code
 

@@ -14,6 +14,15 @@ RUN uv export --frozen --no-dev --no-emit-project --format requirements-txt -o /
     && pip install --no-cache-dir --no-deps . \
     && rm /tmp/requirements.txt
 
+# Run unprivileged. The UID/GID are fixed because operators have to chown the
+# bind-mounted data directory to them (see "Data Directory" in README.md).
+RUN groupadd --gid 1000 beacon \
+    && useradd --uid 1000 --gid 1000 --no-create-home --shell /usr/sbin/nologin beacon \
+    && mkdir -p /app/data \
+    && chown beacon:beacon /app/data
+
+USER beacon
+
 EXPOSE 9099/tcp
 EXPOSE 9099/udp
 EXPOSE 3000

@@ -15,6 +15,7 @@ services:
     volumes:
       # Persisted state (external.json, annotations.json) — bind-mounted so it's
       # visible on the host. Paths default to /app/data/* inside the container.
+      # Must be writable by UID 1000: see "Data Directory" in README.md.
       - ./data:/app/data
     networks:
       - mcp-net
