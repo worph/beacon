@@ -48,8 +48,10 @@ def load_beacon_id() -> str:
         existing = path.read_text().strip()
         if existing:
             return existing
-    except (FileNotFoundError, OSError):
+    except FileNotFoundError:
         pass
+    except OSError as e:
+        logger.warning("Could not read beacon id at %s: %s", path, e)
     generated = uuid.uuid4().hex
     try:
         path.parent.mkdir(parents=True, exist_ok=True)

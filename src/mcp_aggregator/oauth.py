@@ -52,6 +52,10 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_OAUTH_DIR = "/app/data/oauth"
 
+# Used when WEB_PORT is unset. The bound port, the port shown in the UI and the
+# fallback redirect URI below must all agree, so they share this default.
+DEFAULT_WEB_PORT = 3000
+
 # How long an /authorize API call waits for the provider to hand us the
 # authorization URL. This only covers metadata discovery + registration.
 AUTHORIZE_URL_TIMEOUT = 45.0
@@ -155,7 +159,7 @@ def default_redirect_base() -> str:
         parsed = urlparse(public)
         if parsed.scheme and parsed.netloc:
             return f"{parsed.scheme}://{parsed.netloc}"
-    return f"http://localhost:{os.environ.get('WEB_PORT', '3000')}"
+    return f"http://localhost:{os.environ.get('WEB_PORT', str(DEFAULT_WEB_PORT))}"
 
 
 class FileTokenStorage:

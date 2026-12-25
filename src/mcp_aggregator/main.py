@@ -10,7 +10,7 @@ from mcp_aggregator.annotations import AnnotationStore
 from mcp_aggregator.discovery import DEFAULT_PORT, ManifestCache, SchemaFetcher, run_discovery
 from mcp_aggregator.external import ExternalManager
 from mcp_aggregator.federation import load_beacon_id
-from mcp_aggregator.oauth import BeaconOAuthManager
+from mcp_aggregator.oauth import DEFAULT_WEB_PORT, BeaconOAuthManager
 from mcp_aggregator.registry import Registry
 from mcp_aggregator.web.api import create_web_app
 
@@ -53,7 +53,7 @@ async def main() -> None:
     discovery_port = int(os.environ.get("DISCOVERY_PORT", str(DEFAULT_PORT)))
     discovery_interval = float(os.environ.get("DISCOVERY_INTERVAL", "60"))
     external_interval = float(os.environ.get("EXTERNAL_POLL_INTERVAL", "60"))
-    web_port = int(os.environ.get("WEB_PORT", "3000"))
+    web_port = int(os.environ.get("WEB_PORT", str(DEFAULT_WEB_PORT)))
     mcp_url = os.environ.get("MCP_URL", f"http://beacon:{web_port}/mcp")
     public_url = os.environ.get("PUBLIC_URL") or None
     auth_hash = os.environ.get("AUTH_HASH") or None

@@ -54,8 +54,16 @@ function createDiscoveryResponder({ name, description, tools, port = 9099, path,
   const socket = dgram.createSocket({ type: 'udp4', reuseAddr: true });
 
   socket.on('message', (data, rinfo) => {
+    let msg;
     try {
-      const msg = JSON.parse(data.toString());
+      msg = JSON.parse(data.toString());
+    } catch {
+      return; // ignore malformed messages
+    }
+    if (!msg) return; // valid JSON but not a message, e.g. `null`
+
+    // A failing send or onDiscovery callback must not crash the host process.
+    try {
       if (msg.type === 'manifest') {
         socket.send(manifest, rinfo.port, rinfo.address);
       } else if (msg.type === 'discovery') {
@@ -65,8 +73,8 @@ function createDiscoveryResponder({ name, description, tools, port = 9099, path,
           onDiscovery({ mcp_url: msg.mcp_url || null });
         }
       }
-    } catch {
-      // ignore malformed messages
+    } catch (err) {
+      console.error('Discovery handler error:', err);
     }
   });
 

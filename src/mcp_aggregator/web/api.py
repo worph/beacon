@@ -17,7 +17,7 @@ from mcp_aggregator.annotations import AnnotationStore
 from mcp_aggregator.discovery import DEFAULT_PORT, ManifestCache, SchemaFetcher, run_discovery
 from mcp_aggregator.external import ExternalConfig, ExternalManager, config_from_entry
 from mcp_aggregator.mcp_proxy import META_TOOLS, create_mcp_session_manager
-from mcp_aggregator.oauth import BeaconOAuthManager
+from mcp_aggregator.oauth import DEFAULT_WEB_PORT, BeaconOAuthManager
 from mcp_aggregator.registry import Registry
 
 logger = logging.getLogger(__name__)
@@ -197,6 +197,7 @@ def create_web_app(
             responses = await run_discovery(port=discovery_port, mcp_url=mcp_url, manifests=manifests)
             await schemas.enrich(responses)
         except Exception as e:
+            logger.error("Discovery error: %s", e, exc_info=True)
             return JSONResponse(
                 {"error": f"{type(e).__name__}: {e}"},
                 status_code=500,
@@ -381,7 +382,7 @@ def create_web_app(
     async def status():
         total_tools = sum(len(s.tools) for s in registry.servers.values())
         hostname = os.environ.get("HOSTNAME", os.uname().nodename) or "localhost"
-        web_port = int(os.environ.get("WEB_PORT", "3000"))
+        web_port = int(os.environ.get("WEB_PORT", str(DEFAULT_WEB_PORT)))
         return {
             "status": "ok",
             "hostname": hostname,

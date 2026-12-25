@@ -680,11 +680,16 @@ async function clearInstructionsNote() {
     const fb = document.getElementById("instructions-note-fb");
     const clearBtn = document.getElementById("instructions-note-clear");
     try {
-        await fetch("/api/instructions-note", {
+        const res = await fetch("/api/instructions-note", {
             method: "PUT",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ note: "" }),
         });
+        if (!res.ok) {
+            const data = await res.json().catch(() => ({}));
+            setAnnotateFeedback(fb, data.error || `HTTP ${res.status}`, "error");
+            return;
+        }
         ta.value = "";
         if (clearBtn) clearBtn.disabled = true;
         setAnnotateFeedback(fb, "Cleared", "success");
@@ -708,10 +713,17 @@ async function triggerDiscovery() {
     btn.disabled = true;
     btn.textContent = "Discovering...";
     try {
-        await fetch("/api/discover", { method: "POST" });
+        const res = await fetch("/api/discover", { method: "POST" });
+        if (!res.ok) {
+            const data = await res.json().catch(() => ({}));
+            alert(data.error || `HTTP ${res.status}`);
+            return;
+        }
         await fetchServers();
         await fetchStatus();
         await fetchExternal();
+    } catch (e) {
+        alert(`Error: ${e.message}`);
     } finally {
         btn.disabled = false;
         btn.textContent = "Refresh Discovery";

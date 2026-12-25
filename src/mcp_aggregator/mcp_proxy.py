@@ -9,6 +9,7 @@ import mcp.types as types
 from mcp.server.lowlevel import Server
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 
+from mcp_aggregator.federation import BEACON_SERVER_NAME, REGISTRY_TOOL
 from mcp_aggregator.mcp_client import _USE_DEFAULT, build_auth_headers, call_remote_tool
 from mcp_aggregator.registry import NAMESPACE_SEP, RegisteredServer, Registry
 
@@ -18,11 +19,6 @@ logger = logging.getLogger(__name__)
 # strips before forwarding to the remote tool. Absent → global default; 0 → no timeout;
 # > 0 → that many seconds. Works on both the `call` meta-tool and direct tool calls.
 RESERVED_TIMEOUT_KEY = "__beacon_timeout"
-
-# Beacon-to-Beacon plumbing: returns the whole registry as JSON so another
-# Beacon can flatten it. Deliberately NOT advertised in list_tools — an LLM has
-# no use for it and it would cost context on every session.
-REGISTRY_TOOL_NAME = "beacon_registry"
 
 # Resolves a server to the httpx auth flow to use for it (OAuth), or None.
 AuthResolver = Callable[[Any], "httpx.Auth | None"]
@@ -205,7 +201,7 @@ def _create_mcp_server(
 ) -> StreamableHTTPSessionManager:
     """Build the MCP server and return its session manager."""
     server = Server(
-        name="mcp-aggregator",
+        name=BEACON_SERVER_NAME,
         version="0.1.0",
         instructions=registry.get_instructions(),
     )
@@ -240,8 +236,10 @@ def _create_mcp_server(
     async def handle_call_tool(name: str, arguments: dict[str, Any] | None) -> types.CallToolResult:
         arguments = arguments or {}
 
-        if name == REGISTRY_TOOL_NAME:
-            # Federation endpoint for another Beacon. Unadvertised on purpose.
+        if name == REGISTRY_TOOL:
+            # Beacon-to-Beacon plumbing: returns the whole registry as JSON so another
+            # Beacon can flatten it. Deliberately NOT advertised in list_tools — an LLM
+            # has no use for it and it would cost context on every session.
             return types.CallToolResult(
                 content=[types.TextContent(
                     type="text", text=json.dumps(registry.export_registry())
