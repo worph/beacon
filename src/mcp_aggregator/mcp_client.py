@@ -135,7 +135,6 @@ class RemoteInfo:
     # serverInfo from the initialize result — used to recognise that a remote is
     # itself a Beacon, so its registry can be federated instead of nested.
     server_name: str = ""
-    server_version: str = ""
 
     def tool_names(self) -> set[str]:
         return {t["name"] for t in self.tools}
@@ -170,5 +169,4 @@ async def fetch_remote_tools(
                     instructions=init_result.instructions or "",
                     tools=tools,
                     server_name=getattr(info, "name", "") or "",
-                    server_version=getattr(info, "version", "") or "",
                 )

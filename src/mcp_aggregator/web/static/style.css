@@ -962,10 +962,6 @@ button#discover-btn:disabled { opacity: 0.6; cursor: not-allowed; }
     cursor: default;
 }
 
-.external-redirect-hint {
-    margin: 0;
-}
-
 .oauth-warning {
     color: #b45309;
 }

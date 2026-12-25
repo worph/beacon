@@ -26,7 +26,7 @@ from pathlib import Path
 
 import httpx
 
-from mcp_aggregator.mcp_client import RemoteInfo, call_remote_tool, format_exc
+from mcp_aggregator.mcp_client import RemoteInfo, call_remote_tool
 from mcp_aggregator.registry import RegisteredServer
 
 logger = logging.getLogger(__name__)

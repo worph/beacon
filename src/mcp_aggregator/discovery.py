@@ -5,7 +5,7 @@ import json
 import logging
 import socket
 import struct
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from mcp_aggregator.mcp_client import build_auth_headers, fetch_remote_tools, format_exc
 
@@ -78,10 +78,6 @@ class DiscoveryProtocol(asyncio.DatagramProtocol):
         self.announces: list[DiscoveryResponse] = []
         # (ip, udp port, manifest hash)
         self.acks: set[tuple[str, int, int]] = set()
-        self.transport: asyncio.DatagramTransport | None = None
-
-    def connection_made(self, transport: asyncio.DatagramTransport) -> None:  # type: ignore[override]
-        self.transport = transport
 
     def datagram_received(self, data: bytes, addr: tuple[str, int]) -> None:
         if len(data) == ACK_LEN and data[:4] == ACK_MAGIC:
@@ -96,8 +92,7 @@ class DiscoveryProtocol(asyncio.DatagramProtocol):
 
 
 class _ManifestProtocol(asyncio.DatagramProtocol):
-    def __init__(self, ip: str) -> None:
-        self.ip = ip
+    def __init__(self) -> None:
         self.result: asyncio.Future[DiscoveryResponse] = asyncio.get_running_loop().create_future()
 
     def datagram_received(self, data: bytes, addr: tuple[str, int]) -> None:
@@ -113,7 +108,7 @@ async def fetch_manifest(ip: str, udp_port: int, rev: int) -> DiscoveryResponse 
     receive buffer with another server's."""
     loop = asyncio.get_running_loop()
     transport, protocol = await loop.create_datagram_endpoint(
-        lambda: _ManifestProtocol(ip), local_addr=("0.0.0.0", 0)
+        _ManifestProtocol, local_addr=("0.0.0.0", 0)
     )
     msg = json.dumps({"type": "manifest", "rev": f"{rev:08x}"}).encode()
     try:
