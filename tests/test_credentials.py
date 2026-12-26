@@ -11,7 +11,7 @@ from unittest import mock
 
 from mcp.shared.auth import OAuthToken
 
-from mcp_aggregator.external import ExternalConfig, ExternalManager, save_configs
+from mcp_aggregator.external import ExternalConfig, ExternalManager, load_configs, save_configs
 from mcp_aggregator.main import strip_query_string
 from mcp_aggregator.oauth import FileTokenStorage
 from mcp_aggregator.registry import RegisteredServer, Registry
@@ -110,6 +110,26 @@ class FileModeTest(CredentialsTest):
         saved = json.loads(config.read_text())["mcpServers"]["x"]
         self.assertEqual(saved["headers"], {"Authorization": "Bearer s"})
         self.assertEqual(list(self.dir.rglob("*.tmp")), [])
+
+    def _write_world_readable_config(self) -> Path:
+        config = self.dir / "external.json"
+        config.write_text(json.dumps({"mcpServers": {"x": {"url": OLD}}}))
+        config.chmod(0o644)
+        return config
+
+    async def test_loading_restricts_an_existing_world_readable_config(self) -> None:
+        config = self._write_world_readable_config()
+        self.manager.load()
+        self.assertEqual(self._mode(config), 0o600)
+        self.assertEqual(self.manager.get("x").url, OLD)
+
+    async def test_config_still_loads_when_its_mode_cannot_be_changed(self) -> None:
+        self._write_world_readable_config()
+        with (
+            mock.patch.object(Path, "chmod", side_effect=PermissionError("not owner")),
+            self.assertLogs("mcp_aggregator.private_file", "WARNING"),
+        ):
+            self.assertEqual(load_configs()["x"].url, OLD)
 
 
 class AccessLogTest(unittest.TestCase):

@@ -21,7 +21,7 @@ import os
 from mcp_aggregator.federation import build_federated_servers, fetch_remote_registry, is_beacon
 from mcp_aggregator.mcp_client import fetch_remote_tools, format_exc
 from mcp_aggregator.oauth import BeaconOAuthManager, is_auth_required, looks_like_oauth
-from mcp_aggregator.private_file import write_private_file
+from mcp_aggregator.private_file import restrict_to_owner, write_private_file
 from mcp_aggregator.registry import RegisteredServer, Registry
 
 logger = logging.getLogger(__name__)
@@ -108,6 +108,8 @@ def load_configs() -> dict[str, ExternalConfig]:
     path = _config_path()
     if not path.exists():
         return {}
+    # Earlier versions wrote this file without restricting its mode.
+    restrict_to_owner(path)
     try:
         data = json.loads(path.read_text())
     except (json.JSONDecodeError, OSError) as e:
