@@ -35,6 +35,24 @@ class ParseAnnounceNullToolsTest(unittest.TestCase):
         self.assertEqual(resp.tools, [])
 
 
+class ParseAnnounceMalformedTest(unittest.TestCase):
+    """A malformed announce is dropped, so it cannot break the sweep for other servers."""
+
+    def test_bad_name_or_tools_is_dropped(self) -> None:
+        for fields in (
+            {"name": ["bad"]},
+            {"name": ""},
+            {"name": None},
+            {"tools": ["a"]},
+            {"tools": {"a": 1}},
+            {"tools": [{"description": "no name"}]},
+            {"tools": [{"name": 1}]},
+        ):
+            with self.subTest(fields=fields):
+                data = json.dumps({"type": "announce", "name": "srv", **fields}).encode()
+                self.assertIsNone(parse_announce(data, "127.0.0.1"))
+
+
 class SchemaFetcherMergeTest(unittest.TestCase):
     """Fetched definitions complete the announce; they must not drop announced flags."""
 
@@ -135,6 +153,22 @@ class ManifestCacheTest(unittest.TestCase):
             self.assertEqual(asyncio.run(cache.resolve({key})), [])
             self.assertEqual([r.name for r in asyncio.run(cache.resolve({key}))], ["late"])
         self.assertEqual(fetch.await_count, 2)
+
+    def test_enriching_an_empty_announce_does_not_stop_the_next_sweep_from_looking(self) -> None:
+        key = ("10.0.0.5", 9099, 1)
+        catalogs = [["a"], ["a", "b"], ["a", "b", "c"]]
+        fetch_tools = mock.AsyncMock(
+            side_effect=[SimpleNamespace(tools=[{"name": n, "inputSchema": {}} for n in c]) for c in catalogs]
+        )
+        cache, schemas = ManifestCache(), SchemaFetcher()
+        with (
+            mock.patch.object(discovery, "fetch_manifest", mock.AsyncMock(return_value=self._resp("s"))),
+            mock.patch.object(discovery, "fetch_remote_tools", fetch_tools),
+        ):
+            for expected in catalogs:
+                responses = asyncio.run(cache.resolve({key}))
+                asyncio.run(schemas.enrich(responses))
+                self.assertEqual([t["name"] for t in responses[0].tools], expected)
 
 
 if __name__ == "__main__":

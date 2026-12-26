@@ -237,7 +237,13 @@ class ExternalManager:
             srv.auth_required = auth_required
         self.registry.replace_external_group(cfg.name, group)
 
+    def _is_current(self, cfg: ExternalConfig) -> bool:
+        """False once `cfg` was removed or replaced, which can happen during any await."""
+        return self.configs.get(cfg.name) is cfg
+
     async def refresh_one(self, cfg: ExternalConfig) -> None:
+        if not self._is_current(cfg):
+            return
         # Don't even open a connection for a server we know needs a human: the
         # provider would raise on the redirect anyway, and this keeps the poll
         # loop quiet.
@@ -253,7 +259,10 @@ class ExternalManager:
                 raise
             # Either the provider already told us a human is needed, or this is
             # first contact with a server we didn't know speaks OAuth.
-            if is_auth_required(e) or (not cfg.oauth and await looks_like_oauth(cfg.url, e)):
+            needs_auth = is_auth_required(e) or (not cfg.oauth and await looks_like_oauth(cfg.url, e))
+            if not self._is_current(cfg):
+                return
+            if needs_auth:
                 logger.info("External server %r needs authorization", cfg.name)
                 self.oauth.mark_needs_auth(cfg.name)
                 if not cfg.oauth:
@@ -268,6 +277,8 @@ class ExternalManager:
             self._set_error(cfg, msg, auth_required=False)
             return
 
+        if not self._is_current(cfg):
+            return
         self.oauth.clear_needs_auth(cfg.name)
 
         if cfg.wants_federation(info):
@@ -296,11 +307,15 @@ class ExternalManager:
         except BaseException as e:
             if not isinstance(e, (Exception, BaseExceptionGroup)):
                 raise
+            if not self._is_current(cfg):
+                return
             msg = format_exc(e)
             logger.error("Federation of %r failed: %s", cfg.name, msg)
             self._set_error(cfg, msg, auth_required=is_auth_required(e))
             return
 
+        if not self._is_current(cfg):
+            return
         servers = build_federated_servers(
             cfg.name, cfg.url, cfg.headers, payload, self.registry.beacon_id
         )

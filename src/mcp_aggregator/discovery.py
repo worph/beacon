@@ -5,7 +5,7 @@ import json
 import logging
 import socket
 import struct
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from mcp_aggregator.mcp_client import build_auth_headers, fetch_remote_tools, format_exc
 
@@ -55,17 +55,25 @@ def parse_announce(data: bytes, ip: str) -> DiscoveryResponse | None:
         payload = json.loads(data)
         if payload.get("type") != "announce":
             return None
+        name = payload["name"]
+        if not isinstance(name, str) or not name:
+            raise ValueError("name must be a non-empty string")
+        # A Go responder marshals a nil []Tool slice as "tools": null.
+        tools = payload.get("tools") or []
+        if not isinstance(tools, list) or not all(
+            isinstance(t, dict) and isinstance(t.get("name"), str) for t in tools
+        ):
+            raise ValueError("tools must be a list of objects with a string name")
         return DiscoveryResponse(
-            name=payload["name"],
+            name=name,
             description=payload.get("description", ""),
-            # A Go responder marshals a nil []Tool slice as "tools": null.
-            tools=payload.get("tools") or [],
+            tools=tools,
             ip=ip,
             port=payload.get("port", DEFAULT_PORT),
             path=payload.get("path", "/mcp"),
             auth=payload.get("auth"),
         )
-    except (json.JSONDecodeError, KeyError, AttributeError, UnicodeDecodeError) as e:
+    except (KeyError, AttributeError, ValueError) as e:  # ValueError covers JSON and unicode decoding
         logger.debug("Ignoring malformed announce from %s: %s", ip, e)
         return None
 
@@ -126,7 +134,10 @@ async def fetch_manifest(ip: str, udp_port: int, rev: int) -> DiscoveryResponse 
 class ManifestCache:
     """Manifests by (ip, udp port, hash) — content-addressed, so a stable
     server costs one 8-byte ack per sweep and nothing else, and a changed
-    manifest is fetched because its hash is new."""
+    manifest is fetched because its hash is new.
+
+    Callers get copies: SchemaFetcher rebinds `tools` on what it is given, and
+    the cache must keep the manifest as it was announced."""
 
     def __init__(self) -> None:
         self._cache: dict[tuple[str, int, int], DiscoveryResponse] = {}
@@ -134,7 +145,7 @@ class ManifestCache:
     async def resolve(self, acks: set[tuple[str, int, int]]) -> list[DiscoveryResponse]:
         async def one(key: tuple[str, int, int]) -> DiscoveryResponse | None:
             if key in self._cache:
-                return self._cache[key]
+                return replace(self._cache[key])
             resp = await fetch_manifest(*key)
             if resp is None:
                 logger.warning(
@@ -142,7 +153,7 @@ class ManifestCache:
                 )
                 return None
             self._cache[key] = resp
-            return resp
+            return replace(resp)
 
         results = await asyncio.gather(*(one(k) for k in acks))
         # Forget what was not acked this sweep: a superseded hash, or a

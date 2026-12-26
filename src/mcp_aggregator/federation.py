@@ -25,8 +25,10 @@ import uuid
 from pathlib import Path
 
 import httpx
+from mcp.shared.exceptions import McpError
+from mcp.types import INVALID_PARAMS, METHOD_NOT_FOUND
 
-from mcp_aggregator.mcp_client import RemoteInfo, call_remote_tool
+from mcp_aggregator.mcp_client import RemoteInfo, call_remote_tool, leaf_exceptions
 from mcp_aggregator.registry import RegisteredServer
 
 logger = logging.getLogger(__name__)
@@ -74,17 +76,32 @@ def _result_text(result) -> str:
     )
 
 
+def _is_unknown_tool_error(exc: BaseException) -> bool:
+    """True if the remote rejected the call at protocol level because it has no such tool."""
+    return any(
+        isinstance(x, McpError) and x.error.code in (METHOD_NOT_FOUND, INVALID_PARAMS)
+        for x in leaf_exceptions(exc)
+    )
+
+
 async def _fetch_via_registry_tool(
     url: str, headers: dict[str, str], auth: httpx.Auth | None
 ) -> dict | None:
     """Fast path: the remote exposes the structured `beacon_registry` tool.
 
     Not advertised in the remote's tool list (it is Beacon-to-Beacon plumbing,
-    not something an LLM should see), so we simply try it and fall back.
+    not something an LLM should see), so we simply try it and fall back. A call
+    that gets no answer (transport failure, timeout) raises instead.
     """
-    result = await call_remote_tool(
-        url, headers, REGISTRY_TOOL, {}, display_name=REGISTRY_TOOL, auth=auth
-    )
+    try:
+        result = await call_remote_tool(
+            url, headers, REGISTRY_TOOL, {}, display_name=REGISTRY_TOOL, auth=auth, raise_errors=True
+        )
+    except (Exception, BaseExceptionGroup) as e:
+        if not _is_unknown_tool_error(e):
+            raise
+        logger.debug("Remote %s has no %s tool", url, REGISTRY_TOOL)
+        return None
     if result.isError:
         logger.debug("Remote %s has no %s tool: %s", url, REGISTRY_TOOL, _result_text(result))
         return None
@@ -104,7 +121,8 @@ async def _fetch_via_meta_tools(
     """Fallback for a Beacon that predates `beacon_registry`.
 
     Server names come from the instructions block; the full schemas then come
-    from one `server_doc` call per server.
+    from one `server_doc` call per server. Raises if any of them fails: a partial
+    result would make the missing servers look removed.
     """
     names: list[tuple[str, str]] = []
     for line in info.instructions.splitlines():
@@ -115,16 +133,20 @@ async def _fetch_via_meta_tools(
     async def one(name: str, description: str) -> dict | None:
         result = await call_remote_tool(
             url, headers, "server_doc", {"server_name": name},
-            display_name=f"server_doc({name})", auth=auth,
+            display_name=f"server_doc({name})", auth=auth, raise_errors=True,
         )
         if result.isError:
-            logger.warning("Federation: server_doc(%s) failed on %s", name, url)
-            return None
+            text = _result_text(result)
+            if text.startswith("Unknown server"):
+                # Gone since `initialize`, or a line of the user's own
+                # instructions note that merely looks like a server entry.
+                logger.warning("Federation: %s does not know server %s", url, name)
+                return None
+            raise RuntimeError(f"server_doc({name}) failed: {text}")
         try:
             doc = json.loads(_result_text(result))
         except json.JSONDecodeError as e:
-            logger.warning("Federation: server_doc(%s) on %s returned unparseable payload: %s", name, url, e)
-            return None
+            raise RuntimeError(f"server_doc({name}) returned an unparseable payload: {e}") from e
         tools = []
         for tool in doc.get("tools", []):
             # server_doc returns namespaced names; strip back to the bare name.
@@ -144,8 +166,10 @@ async def _fetch_via_meta_tools(
             "origin_chain": [],
         }
 
-    docs = await asyncio.gather(*(one(n, d) for n, d in names))
-    return {"beacon_id": "", "servers": [d for d in docs if d]}
+    # A TaskGroup, so the first failure also stops the remaining calls.
+    async with asyncio.TaskGroup() as tg:
+        tasks = [tg.create_task(one(n, d)) for n, d in names]
+    return {"beacon_id": "", "servers": [doc for t in tasks if (doc := t.result())]}
 
 
 async def fetch_remote_registry(

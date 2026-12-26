@@ -553,6 +553,10 @@ class BeaconOAuthManager:
             if pending.error:
                 raise RuntimeError(pending.error)
             raise RuntimeError("already authorized")
+        # Stop the flow too: left running, it would outlive this attempt and
+        # interfere with the retry. Its provider may be half-finished.
+        pending.task.cancel()
+        self.forget(cfg.name)
         self._cleanup(pending)
         raise RuntimeError("timed out waiting for the authorization URL")
 
@@ -583,7 +587,9 @@ class BeaconOAuthManager:
     # --- internals ----------------------------------------------------------
 
     def _cleanup(self, pending: _Pending) -> None:
-        self._pending.pop(pending.name, None)
+        # A newer attempt may have registered under the same name.
+        if self._pending.get(pending.name) is pending:
+            del self._pending[pending.name]
         if pending.state:
             self._by_state.pop(pending.state, None)
 

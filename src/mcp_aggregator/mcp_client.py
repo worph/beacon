@@ -19,6 +19,10 @@ MCP_CLIENT_TIMEOUT = float(os.environ.get("MCP_CLIENT_TIMEOUT", "300"))
 # None, which means "no timeout at all" (e.g. __beacon_timeout=0).
 _USE_DEFAULT: Any = object()
 
+# Upper bound on tools/list pages read from one server, so a server that always
+# returns another cursor can't keep us listing forever.
+MAX_TOOL_PAGES = 100
+
 
 def build_auth_headers(auth: dict | None) -> dict[str, str]:
     """Build HTTP headers from an auth descriptor used by discovered servers."""
@@ -68,6 +72,7 @@ async def call_remote_tool(
     timeout: Any = _USE_DEFAULT,
     display_name: str | None = None,
     auth: httpx.Auth | None = None,
+    raise_errors: bool = False,
 ) -> types.CallToolResult:
     """Call a tool on a remote MCP server via streamable HTTP.
 
@@ -83,6 +88,10 @@ async def call_remote_tool(
       - _USE_DEFAULT  → use MCP_CLIENT_TIMEOUT (the global default)
       - None          → no timeout (read/write/pool unbounded); only `connect` is bounded
       - float (> 0)   → that many seconds
+
+    A failure to complete the call is returned as an `isError` result, unless
+    `raise_errors` is set: then it is raised, so that an `isError` result can only
+    be the remote's own answer.
     """
     label = display_name or tool_name
     effective = MCP_CLIENT_TIMEOUT if timeout is _USE_DEFAULT else timeout
@@ -100,8 +109,12 @@ async def call_remote_tool(
         ) as http_client:
             async with streamable_http_client(url, http_client=http_client) as (read_stream, write_stream, _):
                 async with ClientSession(read_stream, write_stream) as session:
-                    await session.initialize()
-                    return await session.call_tool(tool_name, arguments)
+                    # The httpx timeout only covers gaps between bytes, and the
+                    # transport logs its own failures without telling the waiting
+                    # request, so the deadline has to be enforced here.
+                    async with asyncio.timeout(effective):
+                        await session.initialize()
+                        return await session.call_tool(tool_name, arguments)
     except asyncio.CancelledError:
         # Genuine external cancellation (caller gone / shutdown) — never swallow it.
         raise
@@ -115,6 +128,8 @@ async def call_remote_tool(
         if leaves and all(isinstance(x, asyncio.CancelledError) for x in leaves):
             raise
         logger.error("Error calling %s on %s: %s", label, url, format_exc(e), exc_info=True)
+        if raise_errors:
+            raise
         if is_timeout_error(leaves):
             cap = "no timeout" if effective is None else f"{effective}s"
             text = f"Timed out ({cap}) calling remote tool {label} at {url}"
@@ -140,6 +155,26 @@ class RemoteInfo:
         return {t["name"] for t in self.tools}
 
 
+async def _list_all_tools(session: ClientSession, url: str) -> list[types.Tool]:
+    """Read every page of `tools/list`."""
+    tools: list[types.Tool] = []
+    seen: set[str] = set()
+    params: types.PaginatedRequestParams | None = None
+    for _ in range(MAX_TOOL_PAGES):
+        page = await session.list_tools(params=params)
+        tools.extend(page.tools)
+        cursor = page.nextCursor
+        if not cursor:
+            return tools
+        if cursor in seen:
+            logger.warning("%s repeated a tools/list cursor; keeping the %d tool(s) read so far", url, len(tools))
+            return tools
+        seen.add(cursor)
+        params = types.PaginatedRequestParams(cursor=cursor)
+    logger.warning("%s has more than %d tools/list pages; keeping the first %d tool(s)", url, MAX_TOOL_PAGES, len(tools))
+    return tools
+
+
 async def fetch_remote_tools(
     url: str,
     headers: dict[str, str],
@@ -147,22 +182,28 @@ async def fetch_remote_tools(
     read_timeout: float = 30.0,
     auth: httpx.Auth | None = None,
 ) -> RemoteInfo:
-    """Connect to a remote MCP server and return its instructions, tools and identity."""
+    """Connect to a remote MCP server and return its instructions, tools and identity.
+
+    `read_timeout` bounds the initialize exchange and the tool listing, each.
+    """
     timeout = httpx.Timeout(read_timeout, connect=connect_timeout)
     async with httpx.AsyncClient(
         headers=headers, timeout=timeout, auth=auth, follow_redirects=True
     ) as http_client:
         async with streamable_http_client(url, http_client=http_client) as (read_stream, write_stream, _):
             async with ClientSession(read_stream, write_stream) as session:
-                init_result = await session.initialize()
-                tools_result = await session.list_tools()
+                # See call_remote_tool: the httpx timeout does not bound these.
+                async with asyncio.timeout(read_timeout):
+                    init_result = await session.initialize()
+                async with asyncio.timeout(read_timeout):
+                    remote_tools = await _list_all_tools(session, url)
                 tools = [
                     {
                         "name": t.name,
                         "description": t.description or "",
                         "inputSchema": t.inputSchema or {"type": "object", "properties": {}},
                     }
-                    for t in tools_result.tools
+                    for t in remote_tools
                 ]
                 info = init_result.serverInfo
                 return RemoteInfo(

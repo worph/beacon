@@ -314,7 +314,7 @@ Note that `/api/oauth/callback` must stay reachable *without* the proxy's own au
 | `DISCOVERY_INTERVAL` | `60` | Seconds between discovery cycles |
 | `WEB_PORT` | `3000` | HTTP port for Web UI + MCP endpoint |
 | `MCP_URL` | `http://beacon:{WEB_PORT}/mcp` | URL advertised to servers |
-| `MCP_CLIENT_TIMEOUT` | `300` | HTTP read timeout (seconds) for proxied tool calls |
+| `MCP_CLIENT_TIMEOUT` | `300` | Total time limit (seconds) for a proxied tool call |
 | `EXTERNAL_CONFIG_PATH` | `/app/data/external.json` | Where external server configs are persisted |
 | `EXTERNAL_POLL_INTERVAL` | `60` | Seconds between external tool-list refreshes |
 | `ANNOTATIONS_CONFIG_PATH` | `/app/data/annotations.json` | Where description overrides and notes are persisted |
