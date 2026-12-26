@@ -1,6 +1,7 @@
 """REST API and static file serving for the web UI."""
 
 import contextlib
+import ipaddress
 import json
 import logging
 import os
@@ -17,12 +18,45 @@ from mcp_aggregator.annotations import AnnotationStore
 from mcp_aggregator.discovery import DEFAULT_PORT, ManifestCache, SchemaFetcher, run_discovery
 from mcp_aggregator.external import ExternalConfig, ExternalManager, config_from_entry
 from mcp_aggregator.mcp_proxy import META_TOOLS, create_mcp_session_manager
-from mcp_aggregator.oauth import DEFAULT_WEB_PORT, BeaconOAuthManager
+from mcp_aggregator.oauth import DEFAULT_WEB_PORT, BeaconOAuthManager, default_redirect_base
 from mcp_aggregator.registry import Registry
 
 logger = logging.getLogger(__name__)
 
 _start_time = time.time()
+
+
+def _own_hostname() -> str:
+    """The container's hostname, which the UI shows in the local connection URL."""
+    return os.environ.get("HOSTNAME", os.uname().nodename) or "localhost"
+
+
+def _host_name(value: str) -> str:
+    """Bare lower-case host of a URL or a `host[:port]` value, or "" if it has none."""
+    try:
+        host = urlparse("//" + value.strip().split("://", 1)[-1]).hostname
+    except ValueError:
+        return ""
+    return (host or "").rstrip(".")
+
+
+def _allowed_hosts(*urls: str | None) -> set[str]:
+    """Names Beacon is served under: the built-in ones, `urls` and ALLOWED_HOSTS."""
+    extra = os.environ.get("ALLOWED_HOSTS", "").split(",")
+    values = ["localhost", "beacon", _own_hostname(), *urls, *extra]
+    return {host for v in values if v and (host := _host_name(v))}
+
+
+def _is_allowed_host(header: str, allowed: set[str]) -> bool:
+    host = _host_name(header)
+    if host in allowed:
+        return True
+    # DNS rebinding needs a DNS name, so an address (loopback, LAN) is safe.
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return True
 
 
 def _server_dict(s, override: str | None = None, note: str | None = None) -> dict:
@@ -97,7 +131,9 @@ def _callback_page(message: str, name: str | None, ok: bool) -> str:
     """
     colour = "#2e7d32" if ok else "#c62828"
     safe = message.replace("<", "&lt;").replace(">", "&gt;")
-    payload = f'{{"source":"beacon-oauth","ok":{"true" if ok else "false"},"name":{json.dumps(name)}}}'
+    # JSON leaves `</script>` intact, which would end the script block early.
+    js_name = json.dumps(name).replace("<", "\\u003c")
+    payload = f'{{"source":"beacon-oauth","ok":{"true" if ok else "false"},"name":{js_name}}}'
     return f"""<!doctype html>
 <html><head><meta charset="utf-8"><title>Beacon — OAuth</title></head>
 <body style="font-family:system-ui,sans-serif;padding:2rem;text-align:center">
@@ -154,6 +190,22 @@ def create_web_app(
                 }
                 if not origin_host or origin_host not in allowed:
                     return JSONResponse({"error": "Cross-origin request rejected"}, status_code=403)
+        return await call_next(request)
+
+    # DNS rebinding guard, for every route including /mcp: a website whose name
+    # is re-pointed at Beacon's address becomes same-origin with it and passes
+    # the check above, but its requests still carry the website's name in Host.
+    allowed_hosts = _allowed_hosts(mcp_url, public_url, default_redirect_base())
+
+    @app.middleware("http")
+    async def reject_unknown_hosts(request: Request, call_next):
+        host = request.headers.get("host", "")
+        if not _is_allowed_host(host, allowed_hosts):
+            logger.warning("Rejected request for unknown host %r (see ALLOWED_HOSTS)", host)
+            return JSONResponse(
+                {"error": "Unknown Host header; add the name to ALLOWED_HOSTS to allow it"},
+                status_code=421,
+            )
         return await call_next(request)
 
     @app.get("/api/servers")
@@ -381,7 +433,7 @@ def create_web_app(
     @app.get("/api/status")
     async def status():
         total_tools = sum(len(s.tools) for s in registry.servers.values())
-        hostname = os.environ.get("HOSTNAME", os.uname().nodename) or "localhost"
+        hostname = _own_hostname()
         web_port = int(os.environ.get("WEB_PORT", str(DEFAULT_WEB_PORT)))
         return {
             "status": "ok",

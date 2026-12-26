@@ -5,7 +5,9 @@ services:
     expose:
       - 9099
     ports:
-      - "9300:9300"
+      # Loopback only: Beacon does not authenticate its callers. See "Ports" in
+      # README.md before publishing it on another interface.
+      - "127.0.0.1:9300:9300"
     environment:
       - DISCOVERY_INTERVAL=30
       - DISCOVERY_PORT=9099

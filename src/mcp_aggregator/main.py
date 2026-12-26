@@ -17,6 +17,19 @@ from mcp_aggregator.web.api import create_web_app
 logger = logging.getLogger("mcp_aggregator")
 
 
+def strip_query_string(record: logging.LogRecord) -> bool:
+    """Filter for uvicorn's access log: drop the query string from the path.
+
+    It carries credentials: the proxy's `?hash=...` on /mcp and the OAuth
+    callback's `code` and `state`.
+    """
+    # uvicorn logs (client address, method, path with query, HTTP version, status).
+    if isinstance(record.args, tuple) and len(record.args) == 5:
+        client, method, path, *rest = record.args
+        record.args = (client, method, str(path).split("?", 1)[0], *rest)
+    return True
+
+
 async def discovery_loop(
     registry: Registry,
     schemas: SchemaFetcher,
@@ -104,6 +117,8 @@ async def main() -> None:
         mcp_url=mcp_url,
     )
     web_config = uvicorn.Config(web_app, host="0.0.0.0", port=web_port, log_level=log_level.lower())
+    # After Config(), which sets up uvicorn's loggers.
+    logging.getLogger("uvicorn.access").addFilter(strip_query_string)
     web_server = uvicorn.Server(web_config)
 
     logger.info("Starting Beacon on :%d (Web UI + MCP at /mcp)", web_port)

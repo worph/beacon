@@ -217,6 +217,10 @@ The `mcp-net` network must be created before starting any stack: `docker network
 | Beacon (public) | `localhost:9300` | Web UI + MCP endpoint at `/mcp/` |
 | UDP Discovery | `9099` (internal) | Multicast + broadcast discovery on Docker network |
 
+`docker-compose.yml` publishes port `9300` on `127.0.0.1` only, because Beacon does not authenticate its callers. If you deliberately run an authenticating proxy on another host, change the binding in `ports` to an address that proxy can reach, and make sure nothing else can reach it.
+
+Beacon also rejects requests whose `Host` header is a name it does not know (status `421`), which protects it from DNS rebinding by websites. It accepts IP addresses, `localhost`, `beacon`, the container's hostname, and the hosts of `MCP_URL`, `PUBLIC_URL` and `OAUTH_REDIRECT_BASE_URL`. If you reach it under any other name, add that name to `ALLOWED_HOSTS`.
+
 ## Web UI
 
 Available at `http://localhost:9300`:
@@ -315,13 +319,14 @@ Note that `/api/oauth/callback` must stay reachable *without* the proxy's own au
 | `WEB_PORT` | `3000` | HTTP port for Web UI + MCP endpoint |
 | `MCP_URL` | `http://beacon:{WEB_PORT}/mcp` | URL advertised to servers |
 | `MCP_CLIENT_TIMEOUT` | `300` | Total time limit (seconds) for a proxied tool call |
-| `EXTERNAL_CONFIG_PATH` | `/app/data/external.json` | Where external server configs are persisted |
+| `EXTERNAL_CONFIG_PATH` | `/app/data/external.json` | Where external server configs are persisted (`0600`) |
 | `EXTERNAL_POLL_INTERVAL` | `60` | Seconds between external tool-list refreshes |
 | `ANNOTATIONS_CONFIG_PATH` | `/app/data/annotations.json` | Where description overrides and notes are persisted |
 | `OAUTH_CONFIG_DIR` | `/app/data/oauth` | Per-server OAuth tokens + registered client (`0600`) |
 | `OAUTH_REDIRECT_BASE_URL` | _(derived)_ | Browser-reachable base for the OAuth callback; falls back to the origin of `PUBLIC_URL`, then `http://localhost:{WEB_PORT}` |
 | `BEACON_ID_PATH` | `/app/data/beacon-id` | Stable instance id used as the federation loop guard |
 | `PUBLIC_URL` | _(unset)_ | Externally reachable MCP URL |
+| `ALLOWED_HOSTS` | _(unset)_ | Comma-separated extra host names Beacon may be reached under (see [Ports](#ports)) |
 | `AUTH_HASH` | _(unset)_ | Hash token appended to `PUBLIC_URL` in the UI |
 | `OAUTH_ADMIN_URL` | _(unset)_ | Link to an external OAuth admin page (inbound auth; unrelated to the outbound OAuth above) |
 | `LOG_LEVEL` | `info` | Logging level |

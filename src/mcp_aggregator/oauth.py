@@ -48,6 +48,8 @@ from mcp.shared.auth import (
     OAuthToken,
 )
 
+from mcp_aggregator.private_file import write_private_file
+
 logger = logging.getLogger(__name__)
 
 DEFAULT_OAUTH_DIR = "/app/data/oauth"
@@ -166,10 +168,18 @@ class FileTokenStorage:
     """SDK `TokenStorage` backed by one JSON file per external server.
 
     Holds long-lived credentials (refresh tokens), so the file is written 0600.
+
+    With a `server_url`, the file is bound to it: state stored for another URL
+    is ignored, so a token can never follow a server name to a different host.
+    Files written before the URL was recorded are accepted, and bound on their
+    next write.
     """
 
-    def __init__(self, name: str, directory: Path | None = None) -> None:
+    def __init__(
+        self, name: str, directory: Path | None = None, server_url: str | None = None
+    ) -> None:
         self.name = name
+        self.server_url = server_url
         self._dir = directory or _oauth_dir()
 
     @property
@@ -180,22 +190,23 @@ class FileTokenStorage:
 
     def _read(self) -> dict:
         try:
-            return json.loads(self.path.read_text())
+            data = json.loads(self.path.read_text())
         except FileNotFoundError:
             return {}
         except (json.JSONDecodeError, OSError) as e:
             logger.error("Failed to read OAuth state for %r: %s", self.name, e)
             return {}
+        stored_url = data.get("server_url")
+        if self.server_url and stored_url and stored_url != self.server_url:
+            logger.warning("Ignoring OAuth state for %r: it was stored for another URL", self.name)
+            return {}
+        return data
 
     def _write(self, data: dict) -> None:
         self._dir.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(data, indent=2))
-        try:
-            os.chmod(tmp, 0o600)
-        except OSError:  # pragma: no cover - best effort on odd filesystems
-            logger.warning("Could not chmod 0600 %s", tmp)
-        tmp.replace(self.path)
+        if self.server_url:
+            data["server_url"] = self.server_url
+        write_private_file(self.path, json.dumps(data, indent=2))
 
     async def get_tokens(self) -> OAuthToken | None:
         raw = self._read().get("tokens")
@@ -417,10 +428,12 @@ class BeaconOAuthManager:
     def redirect_uri(self) -> str:
         return f"{self.redirect_base}{CALLBACK_PATH}"
 
-    def storage_for(self, name: str) -> FileTokenStorage:
-        if name not in self._storages:
-            self._storages[name] = FileTokenStorage(name)
-        return self._storages[name]
+    def storage_for(self, name: str, server_url: str | None = None) -> FileTokenStorage:
+        """Storage for a server; pass `server_url` whenever its credentials get used."""
+        storage = self._storages.get(name)
+        if storage is None or (server_url and storage.server_url != server_url):
+            storage = self._storages[name] = FileTokenStorage(name, server_url=server_url)
+        return storage
 
     # --- provider construction ---------------------------------------------
 
@@ -432,7 +445,9 @@ class BeaconOAuthManager:
         apart after a refresh.
         """
         provider = self._providers.get(cfg.name)
-        if provider is not None:
+        # A flow started before the URL changed can still cache its provider
+        # afterwards; that one holds the old server's tokens.
+        if provider is not None and provider.context.server_url == cfg.url:
             return provider
 
         client_metadata = OAuthClientMetadata(
@@ -445,7 +460,7 @@ class BeaconOAuthManager:
         provider = _ScopedOAuthClientProvider(
             server_url=cfg.url,
             client_metadata=client_metadata,
-            storage=self.storage_for(cfg.name),
+            storage=self.storage_for(cfg.name, cfg.url),
             redirect_handler=self._make_redirect_handler(cfg.name),
             callback_handler=self._make_callback_handler(cfg.name),
             timeout=AUTHORIZE_FLOW_TIMEOUT,
@@ -635,7 +650,7 @@ class BeaconOAuthManager:
         Two cases: the user supplied a pre-registered client_id/secret, or they
         asked for specific scopes (which must be registered, not just requested).
         """
-        storage = self.storage_for(cfg.name)
+        storage = self.storage_for(cfg.name, cfg.url)
         if await storage.get_client_info():
             return
 

@@ -21,6 +21,7 @@ import os
 from mcp_aggregator.federation import build_federated_servers, fetch_remote_registry, is_beacon
 from mcp_aggregator.mcp_client import fetch_remote_tools, format_exc
 from mcp_aggregator.oauth import BeaconOAuthManager, is_auth_required, looks_like_oauth
+from mcp_aggregator.private_file import write_private_file
 from mcp_aggregator.registry import RegisteredServer, Registry
 
 logger = logging.getLogger(__name__)
@@ -127,13 +128,14 @@ def load_configs() -> dict[str, ExternalConfig]:
 
 
 def save_configs(configs: dict[str, ExternalConfig]) -> None:
-    """Persist external server configs to disk atomically."""
+    """Persist external server configs to disk atomically.
+
+    They can hold bearer headers and client secrets, so the file is written 0600.
+    """
     path = _config_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = {"mcpServers": {name: c.to_json() for name, c in configs.items()}}
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(payload, indent=2))
-    tmp.replace(path)
+    write_private_file(path, json.dumps(payload, indent=2))
 
 
 class ExternalManager:
@@ -161,8 +163,10 @@ class ExternalManager:
 
         Federated entries carry the owning config in `federated_via`; a plain
         external server is named after its config. Discovered servers have no
-        config and get None.
+        config and get None, even when they announce the name of one.
         """
+        if srv.origin != "external":
+            return None
         cfg = self.configs.get(srv.federated_via or srv.name)
         return self.auth_for(cfg) if cfg else None
 
@@ -203,10 +207,16 @@ class ExternalManager:
         return self.configs.get(name)
 
     def upsert(self, cfg: ExternalConfig) -> None:
+        previous = self.configs.get(cfg.name)
         self.configs[cfg.name] = cfg
-        # The URL or scopes may have changed; the cached provider is bound to
-        # the old ones.
-        self.oauth.forget(cfg.name)
+        if previous is not None and previous.url != cfg.url:
+            # The stored tokens and client belong to the old URL and must never
+            # be sent to the new one.
+            self.oauth.disconnect(cfg.name)
+        else:
+            # The scopes may have changed; the cached provider is bound to the
+            # old ones.
+            self.oauth.forget(cfg.name)
         self._register_stub(cfg)
         save_configs(self.configs)
 
