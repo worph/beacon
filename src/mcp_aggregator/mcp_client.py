@@ -3,6 +3,8 @@
 import asyncio
 import logging
 import os
+import re
+import traceback
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -23,6 +25,18 @@ _USE_DEFAULT: Any = object()
 # returns another cursor can't keep us listing forever.
 MAX_TOOL_PAGES = 100
 
+# Userinfo, then the part to keep (host and path), then query and fragment up to
+# the next whitespace, less any punctuation the surrounding text put after the URL.
+_URL_SECRETS = re.compile(r"://(?:[^\s/?#]*@)?([^\s?#]*)(?:[?#]\S*?(?=['\")\],;:]{0,3}(?:\s|$)))?")
+
+
+def redact_urls(text: str) -> str:
+    """Drop userinfo, query string and fragment from every URL in `text`.
+
+    Some MCP endpoints carry their credential there (Beacon's own `?hash=...`).
+    """
+    return _URL_SECRETS.sub(r"://\1", text)
+
 
 def build_auth_headers(auth: dict | None) -> dict[str, str]:
     """Build HTTP headers from an auth descriptor used by discovered servers."""
@@ -41,12 +55,14 @@ def format_exc(e: BaseException) -> str:
     anyio task groups (used inside the MCP streamable_http client) wrap failures
     in BaseExceptionGroup whose str() is the unhelpful "unhandled errors in a
     TaskGroup (N sub-exception)". Walk the group so the caller sees the real cause.
+
+    URLs are redacted: httpx puts the full request URL in its status errors.
     """
     if isinstance(e, BaseExceptionGroup):
         inner = [format_exc(sub) for sub in e.exceptions]
-        return "; ".join(inner) if inner else repr(e)
+        return "; ".join(inner) if inner else redact_urls(repr(e))
     msg = str(e) or repr(e)
-    return f"{type(e).__name__}: {msg}"
+    return f"{type(e).__name__}: {redact_urls(msg)}"
 
 
 def leaf_exceptions(e: BaseException) -> list[BaseException]:
@@ -94,8 +110,9 @@ async def call_remote_tool(
     be the remote's own answer.
     """
     label = display_name or tool_name
+    safe_url = redact_urls(url)
     effective = MCP_CLIENT_TIMEOUT if timeout is _USE_DEFAULT else timeout
-    logger.info("Calling %s on %s (timeout=%s)", label, url, effective)
+    logger.info("Calling %s on %s (timeout=%s)", label, safe_url, effective)
     try:
         # Keep a bounded connect timeout even when the read timeout is lifted, so a
         # dead host fails fast instead of hanging on the TCP handshake.
@@ -127,14 +144,16 @@ async def call_remote_tool(
         leaves = leaf_exceptions(e)
         if leaves and all(isinstance(x, asyncio.CancelledError) for x in leaves):
             raise
-        logger.error("Error calling %s on %s: %s", label, url, format_exc(e), exc_info=True)
+        # Not exc_info=True: the traceback repeats the exception text, URL included.
+        trace = redact_urls("".join(traceback.format_exception(e))).rstrip()
+        logger.error("Error calling %s on %s: %s\n%s", label, safe_url, format_exc(e), trace)
         if raise_errors:
             raise
         if is_timeout_error(leaves):
             cap = "no timeout" if effective is None else f"{effective}s"
-            text = f"Timed out ({cap}) calling remote tool {label} at {url}"
+            text = f"Timed out ({cap}) calling remote tool {label} at {safe_url}"
         else:
-            text = f"Error calling remote tool {label} at {url}: {format_exc(e)}"
+            text = f"Error calling remote tool {label} at {safe_url}: {format_exc(e)}"
         return types.CallToolResult(
             content=[types.TextContent(type="text", text=text)],
             isError=True,
@@ -167,11 +186,16 @@ async def _list_all_tools(session: ClientSession, url: str) -> list[types.Tool]:
         if not cursor:
             return tools
         if cursor in seen:
-            logger.warning("%s repeated a tools/list cursor; keeping the %d tool(s) read so far", url, len(tools))
+            logger.warning(
+                "%s repeated a tools/list cursor; keeping the %d tool(s) read so far", redact_urls(url), len(tools)
+            )
             return tools
         seen.add(cursor)
         params = types.PaginatedRequestParams(cursor=cursor)
-    logger.warning("%s has more than %d tools/list pages; keeping the first %d tool(s)", url, MAX_TOOL_PAGES, len(tools))
+    logger.warning(
+        "%s has more than %d tools/list pages; keeping the first %d tool(s)",
+        redact_urls(url), MAX_TOOL_PAGES, len(tools),
+    )
     return tools
 
 

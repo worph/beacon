@@ -10,11 +10,31 @@ from mcp_aggregator.annotations import AnnotationStore
 from mcp_aggregator.discovery import DEFAULT_PORT, ManifestCache, SchemaFetcher, run_discovery
 from mcp_aggregator.external import ExternalManager
 from mcp_aggregator.federation import load_beacon_id
+from mcp_aggregator.mcp_client import redact_urls
 from mcp_aggregator.oauth import DEFAULT_WEB_PORT, BeaconOAuthManager
 from mcp_aggregator.registry import Registry
 from mcp_aggregator.web.api import create_web_app
 
 logger = logging.getLogger("mcp_aggregator")
+
+
+class RedactingFormatter(logging.Formatter):
+    """Redacts URLs in the finished log entry, traceback included.
+
+    The MCP SDK logs request URLs and exceptions through its own loggers, so
+    redacting at our own call sites is not enough.
+    """
+
+    def format(self, record: logging.LogRecord) -> str:
+        return redact_urls(super().format(record))
+
+
+def configure_logging(log_level: str) -> None:
+    handler = logging.StreamHandler()
+    handler.setFormatter(RedactingFormatter("%(asctime)s %(name)s %(levelname)s %(message)s"))
+    logging.basicConfig(level=getattr(logging, log_level, logging.INFO), handlers=[handler])
+    # httpx logs the full URL of every request at INFO.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
 def strip_query_string(record: logging.LogRecord) -> bool:
@@ -61,7 +81,7 @@ async def external_loop(manager: ExternalManager, interval: float) -> None:
 
 async def main() -> None:
     log_level = os.environ.get("LOG_LEVEL", "info").upper()
-    logging.basicConfig(level=getattr(logging, log_level, logging.INFO), format="%(asctime)s %(name)s %(levelname)s %(message)s")
+    configure_logging(log_level)
 
     discovery_port = int(os.environ.get("DISCOVERY_PORT", str(DEFAULT_PORT)))
     discovery_interval = float(os.environ.get("DISCOVERY_INTERVAL", "60"))
