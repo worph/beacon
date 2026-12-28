@@ -11,7 +11,7 @@ Your server needs to do two things:
 1. **Listen for UDP discovery requests** on port `9099` and respond with a manifest
 2. **Serve MCP over HTTP** at `/mcp` (streamable HTTP transport, port `9099` by default but configurable)
 
-You can implement the UDP protocol directly (~30 lines) or use the provided Python SDK.
+You can implement the UDP protocol directly (~30 lines) or use one of the provided SDKs: Python (below) or Node.js (`sdk/node/mcp-announce.js`, which exports `createDiscoveryResponder`).
 
 ## Quick Start (Python SDK)
 
@@ -125,15 +125,17 @@ networks:
 
 ## UDP Discovery Protocol
 
-If you're not using Python, implement the protocol directly. A responder answers three UDP requests, always as a unicast reply to the sender's address and port.
+If you're not using one of the SDKs (Python or Node.js), implement the protocol directly. A responder answers three UDP requests, always as a unicast reply to the sender's address and port.
 
 ### Discovery Request (from aggregator)
 
 The aggregator sends this JSON to both multicast group `239.255.99.1:9099` and broadcast `255.255.255.255:9099`:
 
 ```json
-{"type": "discovery", "ack": "1"}
+{"type": "discovery", "ack": "1", "mcp_url": "http://beacon:9300/mcp"}
 ```
+
+`mcp_url` is Beacon's own MCP URL (set by its `MCP_URL` variable); the SDKs pass it to the optional `on_discovery` (Python) / `onDiscovery` (Node.js) callback.
 
 An aggregator that predates ack mode sends `{"type": "discovery"}`. Every field is a string, so a responder may decode the request into a string map.
 
@@ -244,8 +246,8 @@ func listenDiscovery(manifest []byte) {
     h.Write(manifest)
     ack := binary.BigEndian.AppendUint32([]byte("BCNA"), h.Sum32())
 
-    addr, _ := net.ResolveUDPAddr("udp", ":9099")
-    conn, _ := net.ListenUDP("udp", addr)
+    group := &net.UDPAddr{IP: net.ParseIP("239.255.99.1"), Port: 9099}
+    conn, _ := net.ListenMulticastUDP("udp4", nil, group)
     defer conn.Close()
 
     buf := make([]byte, 1024)
@@ -292,7 +294,7 @@ server.on('message', (msg, rinfo) => {
   }
 });
 
-server.bind(9099);
+server.bind(9099, () => server.addMembership('239.255.99.1'));
 ```
 
 ## Environment Variables

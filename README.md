@@ -22,7 +22,7 @@ Beacon acts as a **service mesh for MCP servers**. Instead of configuring each M
 │  1. Multicasts {"type":"discovery"} on UDP :9099   │
 │  2. Servers respond with their tool manifests      │
 │  3. Beacon registers tools with namespacing        │
-│  4. Exposes 3 meta-tools on :9300/mcp/             │
+│  4. Exposes 4 meta-tools on :9300/mcp/             │
 │                                                   │
 │  Web UI + MCP: http://localhost:9300               │
 │  MCP Endpoint: http://localhost:9300/mcp/          │
@@ -47,15 +47,16 @@ Every 60 seconds by default (configurable via `DISCOVERY_INTERVAL`), Beacon:
 
 ### Context-Friendly Meta-Tools
 
-Instead of exposing every discovered tool directly (which can overwhelm the LLM context window), Beacon exposes **3 meta-tools**:
+Instead of exposing every discovered tool directly (which can overwhelm the LLM context window), Beacon exposes **4 meta-tools**:
 
 | Meta-tool | Purpose |
 |---|---|
 | `overview` | List all available tools with one-line descriptions, grouped by server |
 | `tool_doc` | Get the full schema/description for a specific tool |
+| `server_doc` | Get the full schemas/descriptions for all tools on one server |
 | `call` | Call a tool on a discovered server by its namespaced name |
 
-The LLM sees only these 3 tools regardless of how many servers are discovered. It calls `overview` to discover capabilities, optionally `tool_doc` for the full schema, then `call` to invoke the tool.
+The LLM sees only these 4 tools regardless of how many servers are discovered. It calls `overview` to discover capabilities, `server_doc` for the full schemas of one server (or `tool_doc` for a single tool), then `call` to invoke the tool.
 
 **Hybrid direct mode:** Individual tools can be marked `"direct": true` in their tool definition to also appear as first-class MCP tools alongside the meta-tools. This is useful for high-frequency tools where the extra indirection would be wasteful.
 
@@ -151,7 +152,7 @@ Any network created with `docker network create` works — Beacon uses **UDP mul
 - **Single well-known port** — `9099` for UDP discovery (internal), `9300` for MCP + Web UI (public)
 - **Ephemeral registry** — servers re-announce on every discovery cycle
 - **Namespaced tools** — `{server_name}__{tool_name}` avoids collisions
-- **Context-friendly** — 3 meta-tools instead of N tools; scales without flooding the LLM context
+- **Context-friendly** — 4 meta-tools instead of N tools; scales without flooding the LLM context
 - **Stack independence** — each MCP server runs from its own docker-compose; Beacon doesn't need to build or manage them
 
 ## Writing a Beacon-Compatible MCP Server
@@ -226,7 +227,8 @@ Beacon also rejects requests whose `Host` header is a name it does not know (sta
 Available at `http://localhost:9300`:
 
 - **Dashboard** — list of all discovered MCP servers and their tools
-- **Connection Info** — copy-paste config for connecting LLM clients
+- **Beacon Instructions** and per-server fields — edit what Beacon tells the LLM: a note added to the top-level instructions, a description that replaces a server's own, and extra docs added to a server's `server_doc` output
+- **Setup** — copy-paste config for connecting LLM clients
 - **Refresh** — manually trigger a discovery broadcast
 
 ## Quick Start
@@ -275,20 +277,20 @@ Add Beacon as an MCP server — this is the only MCP config you need, regardless
 claude mcp add beacon --transport http http://localhost:9300/mcp/
 ```
 
-Or add it manually to your MCP settings (`~/.claude/settings.json` or project `.mcp.json`):
+This registers it for the current project only; add `-s user` to make it available in all your projects. Or add it manually to the project's `.mcp.json`:
 
 ```json
 {
   "mcpServers": {
     "beacon": {
-      "type": "streamableHttp",
+      "type": "http",
       "url": "http://localhost:9300/mcp/"
     }
   }
 }
 ```
 
-Once connected, all tools from all discovered servers are available in Claude. Tools are namespaced, so if Beacon discovers a server called `lystik` with a tool `add_item`, it appears as `beacon:lystik__add_item` in Claude.
+Once connected, all tools from all discovered servers are available in Claude. Tools are namespaced, so if Beacon discovers a server called `lystik` with a tool `add_item`, Claude calls it through Beacon's `call` meta-tool under the name `lystik__add_item`. Only tools marked `"direct": true` also appear in Claude as tools of their own.
 
 ### Other LLM Clients
 

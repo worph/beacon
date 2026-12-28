@@ -23,7 +23,7 @@ Available servers:
   {"name": "overview",    "description": "List all available tools across discovered MCP servers with names and short descriptions."},
   {"name": "tool_doc",    "description": "Get the full schema and description for a specific tool."},
   {"name": "server_doc",  "description": "Get the full schema and description for all tools on a specific server."},
-  {"name": "call",        "description": "Call a tool on a discovered MCP server."},
+  {"name": "call",        "description": "Call a tool on a discovered MCP server. To override the timeout for a single call, include '__beacon_timeout' (seconds) inside 'arguments': 0 means no timeout, a positive number sets that many seconds; omit it for the default."},
   {"name": "mock-notes__list_notes", "description": "List all notes."}
 ]
 ```
@@ -134,3 +134,5 @@ Since the instructions already list server names, the most common path is:
 3. `call("mock-notes__create_note", {"title": "...", "content": "..."})` — use the tools
 
 The `overview` step can be skipped when the server name in the instructions is enough to decide. The `tool_doc` step is there for when you only need one tool and want to minimize context.
+
+To override the global `MCP_CLIENT_TIMEOUT` for one slow call, add the reserved key `__beacon_timeout` (seconds, `0` for no timeout) to the tool's arguments: `call("mock-notes__create_note", {"title": "...", "content": "...", "__beacon_timeout": 600})`. It also works in the arguments of a direct tool. Beacon strips it before forwarding the call.
